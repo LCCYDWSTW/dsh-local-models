@@ -121,12 +121,18 @@ async function startCdn(state: MockState): Promise<{ base: string; close: () => 
       state.maxActive = Math.max(state.maxActive, state.active)
       res.setMaxListeners(0)
       let closed = false
-      res.on('close', () => {
+      const release = (): void => {
         if (!closed) {
           closed = true
           state.active -= 1
         }
-      })
+      }
+      // `finish` fires as soon as the response has been handed off; `close`
+      // also covers aborted transfers. Counting only `close` can overlap with
+      // the next request on fast hosts (e.g. Linux CI) even though the
+      // single-worker queue is strictly serialized.
+      res.once('finish', release)
+      res.once('close', release)
       const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range : undefined
       state.ranges.push({ name, range: rangeHeader ?? null })
       const baseHeaders: Record<string, string> = {
