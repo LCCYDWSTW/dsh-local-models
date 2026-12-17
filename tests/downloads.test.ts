@@ -185,8 +185,14 @@ async function startCdn(state: MockState): Promise<{ base: string; close: () => 
           const ok = res.write(body.subarray(pos, pos + step))
           pos += step
           state.bytesServed += step
-          if (state.throttleMs > 0) await sleep(state.throttleMs)
-          else if (!ok) await new Promise<void>(resolve => { res.once('drain', resolve); res.once('close', resolve) })
+          // Do not pause after the final chunk: the client already has all
+          // Content-Length bytes and may start the next queued task while the
+          // handler is still sleeping, which would make maxActive record a
+          // false overlap on fast hosts.
+          if (pos < data.length) {
+            if (state.throttleMs > 0) await sleep(state.throttleMs)
+            else if (!ok) await new Promise<void>(resolve => { res.once('drain', resolve); res.once('close', resolve) })
+          }
         }
         res.end()
       } catch {
