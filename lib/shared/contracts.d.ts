@@ -1,0 +1,271 @@
+/**
+ * Wire and persistence contracts shared by the Host plugin and the Web client.
+ * Keep this file dependency-free so both build targets can import it.
+ */
+/** A source that can be searched from the discovery view. */
+export type CatalogSource = 'curated' | 'huggingface' | 'modelscope';
+/** Where an installed model came from. */
+export type ModelOrigin = CatalogSource | 'url' | 'local';
+/**
+ * `light` sends only a short persona and plain chat history. `standard`
+ * forwards the host prompt and tool definitions for agent-style use.
+ */
+export type ModelMode = 'light' | 'standard';
+/** One installed file. Paths are absolute on the Host, never sent to a model. */
+export interface InstalledFile {
+    role: 'model' | 'mmproj';
+    path: string;
+    relativePath?: string;
+    sizeBytes: number;
+    sha256?: string;
+}
+/** One model known to the Host adapter. Persisted in models.json. */
+export interface InstalledModel {
+    id: string;
+    name: string;
+    description?: string;
+    source: ModelOrigin;
+    repoId?: string;
+    revision?: string;
+    quant?: string;
+    vendor?: string;
+    family?: string;
+    params?: string;
+    license?: string;
+    licenseUrl?: string;
+    pageUrl?: string;
+    files: InstalledFile[];
+    primaryFile: string;
+    contextWindow: number;
+    maxTokens: number;
+    mode: ModelMode;
+    sizeBytes: number;
+    /** True when the model lives in our managed models directory. */
+    managed: boolean;
+    verified: boolean;
+    installedAt: string;
+}
+/** Runtime state for one installed model. */
+export type RuntimeModelStatus = 'unloaded' | 'loading' | 'loaded' | 'sleeping' | 'error' | 'missing';
+/** Installed model plus the runtime facts computed for the management page. */
+export interface InstalledModelView extends InstalledModel {
+    runtimeStatus: RuntimeModelStatus;
+    runtimeMessage?: string;
+}
+/** Current state of the managed llama-server runtime. */
+export interface RuntimeInfo {
+    available: boolean;
+    ready: boolean;
+    source?: 'configured' | 'dsh-tools' | 'path' | 'installed' | 'none';
+    executablePath?: string;
+    version?: string;
+    build?: string;
+    platform: string;
+    arch: string;
+    message?: string;
+    installSupported?: boolean;
+    installInProgress?: boolean;
+    installProgress?: number;
+    installError?: string;
+}
+/** Small hardware summary used for fit hints and the settings header. */
+export interface HardwareInfo {
+    platform: string;
+    arch: string;
+    totalMemoryBytes: number;
+    freeMemoryBytes: number;
+    cpu?: string;
+    gpuName?: string;
+    vramBytes?: number;
+}
+/** A model returned by a catalog search. */
+export interface CatalogModel {
+    source: CatalogSource;
+    repoId: string;
+    name: string;
+    vendor?: string;
+    family?: string;
+    description?: string;
+    downloads?: number;
+    likes?: number;
+    license?: string;
+    licenseUrl?: string;
+    gated?: boolean;
+    params?: string;
+    sizeBytes?: number;
+    updatedAt?: string;
+    tags?: string[];
+    revision?: string;
+    curated?: boolean;
+}
+/** One page of discovery results. */
+export interface SearchResult {
+    source: CatalogSource;
+    items: CatalogModel[];
+    page: number;
+    hasMore: boolean;
+    note?: string;
+}
+/** A file inside a selectable quantization. */
+export interface CatalogFile {
+    path: string;
+    sizeBytes: number;
+    sha256?: string;
+}
+/** One selectable download variant, e.g. Q4_K_M. */
+export interface QuantVariant {
+    id: string;
+    label: string;
+    files: CatalogFile[];
+    sizeBytes: number;
+    note?: string;
+    recommended?: boolean;
+}
+/** Full detail for one candidate repository. */
+export interface RepoDetail {
+    model: CatalogModel;
+    revision?: string;
+    variants: QuantVariant[];
+    pageUrl?: string;
+    note?: string;
+}
+/** Search request body. */
+export interface SearchRequest {
+    source: CatalogSource;
+    query?: string;
+    vendor?: string;
+    page?: number;
+    limit?: number;
+}
+/** Detail request body. */
+export interface DetailRequest {
+    source: CatalogSource;
+    repoId: string;
+    revision?: string;
+}
+/**
+ * Start a download from a catalog entry or a direct GGUF URL. The Host
+ * resolves repository files itself so the browser never supplies arbitrary
+ * paths or made-up checksums.
+ */
+export type DownloadRequest = {
+    kind: 'repo';
+    source: CatalogSource;
+    repoId: string;
+    quant: string;
+    revision?: string;
+} | {
+    kind: 'url';
+    url: string;
+    name?: string;
+    sha256?: string;
+};
+/** Lifecycle of a download task. */
+export type DownloadStatus = 'queued' | 'downloading' | 'verifying' | 'paused' | 'error' | 'completed';
+/** One in-memory + persisted download job. */
+export interface DownloadTask {
+    id: string;
+    modelId: string;
+    name: string;
+    source: ModelOrigin;
+    repoId?: string;
+    revision?: string;
+    quant?: string;
+    totalBytes: number;
+    downloadedBytes: number;
+    status: DownloadStatus;
+    phase?: string;
+    error?: string;
+    createdAt: string;
+    updatedAt: string;
+    bytesPerSecond?: number;
+    etaSeconds?: number;
+    filesTotal: number;
+    filesDone: number;
+    vendor?: string;
+    family?: string;
+    params?: string;
+    description?: string;
+    license?: string;
+    licenseUrl?: string;
+}
+/** Actions accepted for a download task. */
+export type DownloadAction = 'pause' | 'resume' | 'cancel' | 'retry' | 'dismiss';
+/** Request for one download-task action. */
+export interface DownloadActionRequest {
+    id: string;
+    action: DownloadAction;
+}
+/** Actions accepted for an installed model. */
+export type ModelAction = 'start' | 'stop' | 'delete' | 'setMode';
+/** Request for an installed-model action. */
+export interface ModelActionRequest {
+    id: string;
+    action: ModelAction;
+    mode?: ModelMode;
+}
+/** Import an existing `.gguf` file without copying its bytes. */
+export interface ImportRequest {
+    path: string;
+    name?: string;
+    contextWindow?: number;
+    maxTokens?: number;
+    mode?: ModelMode;
+}
+/** Request for a runtime management action. */
+export interface RuntimeActionRequest {
+    action: 'detect' | 'install';
+}
+/** Snapshot consumed by the settings page. */
+export interface LocalModelsState {
+    version: string;
+    provider: string;
+    providerName: string;
+    dataDir: string;
+    runtime: RuntimeInfo;
+    hardware: HardwareInfo;
+    models: InstalledModelView[];
+    downloads: DownloadTask[];
+}
+/** Standard JSON error body for every management API route. */
+export interface ApiErrorBody {
+    ok: false;
+    error: {
+        code: string;
+        message: string;
+    };
+}
+/** Standard success body for every management API route. */
+export interface ApiOk<T = Record<string, unknown>> {
+    ok: true;
+    data: T;
+}
+/** Download start response. */
+export interface StartDownloadResult {
+    task: DownloadTask;
+}
+/** Import response. */
+export interface ImportResult {
+    model: InstalledModelView;
+}
+/** Action response. */
+export interface ActionResult {
+    message?: string;
+    model?: InstalledModelView;
+    task?: DownloadTask;
+}
+/** Endpoint handed to the adapter after ensuring one model is loaded. */
+export interface RuntimeEndpoint {
+    baseUrl: string;
+    apiKey: string;
+}
+/** Runtime state map entry. */
+export interface RuntimeStateEntry {
+    state: RuntimeModelStatus;
+    message?: string;
+}
+/** Normalized error for transport-safe API responses. */
+export interface ApiError extends Error {
+    code?: string;
+    status?: number;
+}

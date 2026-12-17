@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Local models",
+    "description": "Run GGUF language models locally inside DeepSeek Harness. Open Settings → Local models to search Hugging Face or ModelScope, pick a quantization, download it with resume and checksum verification, and start or stop it. Downloaded models appear under Local models in the native model selector and in the /model popup. llama.cpp runs on your machine, so no cloud API key is required and prompts stay local. The plugin downloads model weights and a pinned llama.cpp runtime only when you ask it to; weights are never bundled. Text chat is supported in this version; image input and third-party runtimes are not included yet."
+  }
+}
+

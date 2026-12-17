@@ -1,0 +1,53 @@
+import type { InstalledModel, ModelMode } from '../shared/contracts.js';
+import type { ResolvedConfig } from './config.js';
+export interface ModelStoreOptions {
+    dataDir: string;
+    defaultContextWindow: number;
+    defaultMaxTokens: number;
+    defaultMode: ModelMode;
+}
+/** Return a filesystem-safe slug for a model id. */
+export declare function slugify(value: string, fallback?: string): string;
+/** Pick an unused model id with a short deterministic suffix. */
+export declare function uniqueId(base: string, taken: Iterable<string>): string;
+export declare function ensureDir(dir: string): Promise<void>;
+/** Write a JSON file atomically in the same directory. */
+export declare function writeJsonAtomic(file: string, value: unknown): Promise<void>;
+/** Read JSON, returning a fallback for a missing or unreadable file. */
+export declare function readJson<T>(file: string, fallback: T): Promise<T>;
+/** Persistent registry of installed local models. */
+export declare class ModelStore {
+    readonly dataDir: string;
+    readonly modelsDir: string;
+    readonly downloadsDir: string;
+    readonly partialDir: string;
+    readonly logsDir: string;
+    readonly runtimeDir: string;
+    readonly modelsFile: string;
+    private readonly defaults;
+    private models;
+    private writeChain;
+    constructor(options: ModelStoreOptions);
+    static fromConfig(config: ResolvedConfig, options?: {
+        dataDir?: string;
+    }): ModelStore;
+    load(): Promise<void>;
+    /**
+     * Synchronous variant used by the plugin's synchronous apply() hook. The
+     * registry is tiny; all heavy work (downloads, model loading) stays async.
+     */
+    loadSync(): void;
+    list(): InstalledModel[];
+    get(id: string): InstalledModel | undefined;
+    has(id: string): boolean;
+    suggestId(base: string): string;
+    /** Fill missing metadata in one imported or installed model. */
+    prepare(model: Omit<InstalledModel, 'contextWindow' | 'maxTokens' | 'mode' | 'installedAt' | 'sizeBytes'> & Partial<Pick<InstalledModel, 'contextWindow' | 'maxTokens' | 'mode' | 'installedAt' | 'sizeBytes'>>): InstalledModel;
+    add(model: InstalledModel): Promise<InstalledModel>;
+    update(id: string, patch: Partial<InstalledModel>): Promise<InstalledModel | undefined>;
+    remove(id: string): Promise<InstalledModel | undefined>;
+    /** Serialize persistence without clobbering concurrent updates. */
+    persist(): Promise<void>;
+    /** Remove a managed model directory after checking it stays under modelsDir. */
+    removeManagedFiles(model: InstalledModel): Promise<void>;
+}

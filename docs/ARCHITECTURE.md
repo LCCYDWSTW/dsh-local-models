@@ -1,0 +1,265 @@
+# Architecture
+
+This document describes how `dsh-local-models` is put together inside DeepSeek Harness (DSH) 0.3.0-rc.3: the Host and browser modules, the management API, the data directory, the download and verification pipeline, the `llama-server` runtime lifecycle, and the LLM adapter. For build/test instructions see [DEVELOPMENT.md](DEVELOPMENT.md); for user-facing behaviour see [README.md](../README.md) and [README.zh.md](../README.zh.md).
+
+## 1. At a glance
+
+The plugin is one DSH bundle with two halves plus a thin shared contract layer:
+
+```text
+┌──────────────────────────── DSH Web / Desktop window ───────────────────────────┐
+│  browser half (lib/client.js)                                                   │
+│  src/client/index.tsx → settings.section slot (id "local-models", order 15)     │
+│  LocalModelsPage / CatalogView / InstalledView / AddView                        │
+│  same-origin fetch → /dsh-local-models/api/*                                    │
+└─────────────────────────────────────┬───────────────────────────────────────────┘
+                                      │  DSH webServer (auth: required, prefix route)
+┌─────────────────────────────────────▼───────────────────────────────────────────┐
+│  DSH Host process — Host half (lib/host/index.js)                                │
+│  index.ts composes:                                                             │
+│    ModelStore · CatalogService · DownloadManager · RuntimeInstaller             │
+│    LocalModelsRuntime (router manager) · LocalModelsAdapter (DSH llm registry)  │
+│    compaction sync (optional configEditor)                                      │
+└─────────┬───────────────────┬──────────────────────────┬───────────────────────┘
+          │ loopback HTTP     │ child process tree       │ files
+          ▼                   ▼                          ▼
+   llama-server router   model children             <dataDir>/
+   (127.0.0.1:<port>,    (one per loaded model)     models.json, models/, downloads/,
+    random API key)                                  partial/, runtime/, logs/
+          ▲
+          │ POST /v1/chat/completions (SSE)
+   LocalModelsAdapter ── DSH llm registry ── native model selector, /model, agent loop
+```
+
+- The **browser half** only renders the settings page and calls the plugin's same-origin JSON API. It has no Node access and does not start processes.
+- The **Host half** owns all state: the model registry, download queue, runtime process, and the LLM adapter registration. It registers the API on DSH's existing authenticated web server; it opens no listener of its own.
+- The only listening sockets are DSH's web server and the `llama-server` router on `127.0.0.1`, using a port picked at random and an API key generated per router start.
+- Installed models are exposed as a normal DSH LLM provider (`local-models`), so the native model selector, `/model` popup, and agent loop work without plugin-specific UI code.
+
+`src/shared/contracts.ts` is the dependency-free wire/persistence vocabulary shared by both halves (`InstalledModel`, `DownloadTask`, `LocalModelsState`, request bodies, the `ApiOk`/`ApiErrorBody` envelope, …). `src/shared/constants.ts` holds the package, provider, route prefix and names.
+
+## 2. Host modules
+
+| Module | Responsibility |
+| --- | --- |
+| `src/host/index.ts` | Plugin entry: exports `name`, `inject = ['llm']`, `Config`, `apply`. Resolves config, loads the store, creates services, registers the LLM adapter and the API, wires the optional `webServer`, optional `configEditor`, model-change notifications and disposal. |
+| `src/host/config.ts` | Schemastery `ConfigSchema`, defaults (`DEFAULT_RUNTIME`), and `resolveConfig()` (resolves `dataDir`, clamps values, derives `resolvedDataDir`/`dshHome`). |
+| `src/host/store.ts` | `ModelStore`: durable registry in `models.json`; atomic JSON writes; id/slug generation; `prepare`, `add`, `update`, `remove`; guarded deletion of managed model directories only. Also exports `readJson`, `writeJsonAtomic`, `ensureDir`. |
+| `src/host/api.ts` | Builds the management API handler: request validation, response envelopes, model actions (start/stop/delete/setMode), runtime detect/install, state assembly (`modelView`). |
+| `src/host/http.ts` | JSON helpers: bounded body reader (64 KiB default), `sendJson`, `sendError`, `HttpError`, field validators, error-code extraction. |
+| `src/host/catalog.ts` | `CatalogService`: search/detail for `curated`, `huggingface` and `modelscope`; quantization grouping; `downloadPlan()` (pinned revision + files + source list); per-file URL/auth resolution; in-memory 5-minute cache. |
+| `src/host/catalog/hf.ts` | Hugging Face URL builders and response mappers (search, model detail, tree pagination, resolve/raw URLs). |
+| `src/host/catalog/ms.ts` | ModelScope URL builders and response mappers (search, legacy repo files, commit lookup, file URLs). |
+| `src/host/catalog/curated.ts` | Accessors over the generated curated table; offline search; `orderedCuratedSources()` applies the preferred-source order. |
+| `src/host/catalog/quant.ts` | Pure GGUF path/quant parsing: quant tokens, shard grouping, auxiliary-file detection, recommendation order, parameter guessing, display names. |
+| `src/host/catalog/paths.ts` | Repository-id, SHA-256, commit and safe relative-path validation. |
+| `src/host/catalog/http.ts` | Catalog HTTP client: timeouts, one retry, redirect handling, same-origin Authorization, endpoint rewriting, next-link parsing. |
+| `src/host/catalog/errors.ts`, `types.ts` | `CatalogError` codes, labels, and internal plan/source types. |
+| `src/host/curated-data.ts` | **Generated** pinned curated table (8 entries, each with both sources, files, sizes, SHA-256, license). Written by `scripts/build-curated.mjs`; do not edit by hand. |
+| `src/host/downloads.ts` | `DownloadManager`: persisted task queue, single worker, repo/url plans, HTTP Range resume, redirects with per-hop auth, size/SHA-256/GGUF checks, atomic install into `models/<id>/`, pause/resume/cancel/retry/dismiss, restart recovery. |
+| `src/host/runtime-contract.ts` | `RuntimeManager` / `RuntimeAccess` interfaces and `Logger`; keeps the adapter and orchestration independent of the runtime implementation. |
+| `src/host/runtime.ts` | `LocalModelsRuntime`: runtime detection/probing, router launch, `models.ini` generation, health polling, state mapping, `startModel`/`stopModel`/`ensureModelLoaded`/`reloadModels`/`dispose`, log redaction, load diagnostics, hardware sampling. |
+| `src/host/runtime-manifest.ts` | Pinned llama.cpp b13146 manifest: six assets (OS/arch/backend/archive/exec path), URL, size, SHA-256, asset id, host allow-lists, asset selection and static validation. |
+| `src/host/runtime-installer.ts` | `RuntimeInstaller`: status/progress phases, de-duplicated install, cancellation, allow-listed redirects, size+SHA-256 verification, safe zip/tar.gz extraction (fflate), staging + atomic swap, marker file, reuse of a valid install, CPU fallback. |
+| `src/host/hardware.ts` | Best-effort CPU/RAM/GPU probe (`nvidia-smi`, Windows CIM fallback, 60 s GPU cache); never rejects. |
+| `src/host/gguf.ts` | Read-only GGUF header probe: architecture, native context length, display name; all failures degrade to `{}`. |
+| `src/host/import.ts` | `importLocalGguf()`: absolute-path and `.gguf`/`mmproj` validation, GGUF magic, duplicate detection, native-context clamping, store registration without copying. |
+| `src/host/compaction.ts` | Policy builder/merger and `syncCompactionPolicies()` for `compaction-basic`; only edits a top-level, live (addressable) row (see §8). |
+| `src/host/adapter.ts` | `LocalModelsAdapter extends LlmAdapter`: `providerInfo`, `listModels`, `resolveModel`, `stream`; OpenAI-compatible SSE parsing/translation, usage mapping, failure classification, terminal `finish` guarantee. |
+| `src/host/history.ts` | DSH → OpenAI chat-body translation for the two modes; system-reminder stripping; tool schema/call mapping. |
+| `src/host/sse.ts` | Server-sent-events parsing for the llama-server response. |
+| `src/host/process-tree.ts` | Platform-aware process-tree spawn options and termination (Windows `taskkill /T /F`, POSIX process groups) plus exit waiting. |
+
+## 3. Browser modules
+
+The client is bundled by `tsdown` into `lib/client.js` in DSH's `window.__ModuleLoader__.load({ id: "dsh-local-models", … })` format. React and `react/jsx-runtime` stay external (supplied by DSH's module table); all other helpers are inlined. No DSH client primitives are imported as modules.
+
+| Module | Responsibility |
+| --- | --- |
+| `src/client/index.tsx` | Entry: `inject = ['slots', 'locale']`; registers the `local-models` dictionary namespace, the `settings.section` entry (`id: 'local-models'`, `order: 15`, label from locale, `locale: NS`) and the matching `settings.section.icon` entry. |
+| `src/client/LocalModelsPage.tsx` | Page shell: header (title, hardware, engine chip), engine install/detect banner, tab switcher, global feedback, state polling (~1.2 s, pauses when hidden/unmounted, AbortController), and the three views. |
+| `src/client/CatalogView.tsx` | Search with debounce/cancellation, source switch (Curated / Hugging Face / ModelScope), vendor chips, result cards, model detail with quantization list and license/gated hints, "load more". |
+| `src/client/InstalledView.tsx` | Download task cards (progress, speed, ETA, pause/resume/cancel/retry/dismiss) and installed-model cards (status, context, mode switch, start/stop/delete with inline confirmation, errors). |
+| `src/client/AddView.tsx` | Three add paths: local `.gguf` import, direct URL download (optional SHA-256), repository ID → file/quant picker. |
+| `src/client/api.ts` | Typed same-origin JSON client; unwraps `ApiOk<T>` and turns `ApiErrorBody`/network failures into readable errors. |
+| `src/client/pure.ts` | Pure helpers used by the views and tests: byte/speed formatting, filtering, source/tab ids, basename, etc. |
+| `src/client/locales.ts` | `zh` and `en` dictionaries for the whole page (namespace `local-models`); the client test checks `en` covers every `zh` key. |
+| `src/client/ui.tsx`, `styles.ts` | Small local UI primitives/icons and the page's scoped CSS (`lm-` class prefix, DSH design tokens only, light/dark-aware). |
+
+The page registers only a settings section; it does not contribute to the composer or model selector. Those surfaces pick up the new provider because the Host registers an `LlmAdapter` with DSH's `llm` service and emits `llm/models-updated` when the installed set changes.
+
+## 4. Management API
+
+`index.ts` registers one **prefix** route on DSH's `webServer`:
+
+- Path: `/dsh-local-models/api`
+- `auth: 'required'` — DSH authenticates and applies its same-origin request checks before the handler runs.
+- Every response is JSON; success is `{ ok: true, data: … }`, failure is `{ ok: false, error: { code, message } }`. Responses carry `cache-control: no-store` and `x-content-type-options: nosniff`.
+- POST bodies are JSON objects, bounded to 64 KiB. Unknown fields and invalid types are rejected with `400 INVALID_REQUEST`; domain errors map to 404/409/400/500 in `api.ts`.
+
+| Method & path | Request | `data` on success | Purpose |
+| --- | --- | --- | --- |
+| `GET /state` | — | `LocalModelsState` | Runtime info, hardware sample, model views (with `runtimeStatus`), all download tasks, version, provider, data dir. Also refreshes router health and merges installer progress (`installSupported`, `installInProgress`, `installProgress`, `installError`). |
+| `POST /search` | `{ source: 'curated' \| 'huggingface' \| 'modelscope', query?, vendor?, page?, limit? }` | `SearchResult` | Catalog search (`limit` 1–50, default 20; curated is offline). |
+| `POST /detail` | `{ source, repoId, revision? }` | `RepoDetail` (model, revision, variants, page URL, note) | Quantization list and metadata for one repository. |
+| `POST /downloads` | `DownloadRequest` (`kind: 'repo'` with `source/repoId/quant/revision?`, or `kind: 'url'` with `url/name?/sha256?`) | `{ task }` | Enqueue a download. The Host resolves the plan/paths/checksums; the browser never supplies file paths. |
+| `POST /downloads/action` | `{ id, action: 'pause' \| 'resume' \| 'cancel' \| 'retry' \| 'dismiss' }` | `ActionResult` (`message?`, `task?`) | Control one download task. |
+| `POST /models/action` | `{ id, action: 'start' \| 'stop' \| 'delete' \| 'setMode', mode?: 'light' \| 'standard' }` | `ActionResult` (`message?`, `model?`) | Start (load), stop (unload), delete, or change conversation mode. Delete stops a loaded model, removes the registry entry, deletes only managed files under `models/<id>/`, reloads the runtime preset and notifies the model catalog. |
+| `POST /import` | `{ path, name?, contextWindow?, maxTokens?, mode? }` | `{ model }` | Register a local `.gguf` by absolute path without copying. |
+| `POST /runtime` | `{ action: 'detect' \| 'install' }` | `{ runtime }` | Re-run detection, or install the pinned runtime and detect it (501 if the installer is unavailable for the platform). |
+
+Model changes emit `llm/models-updated` with the provider id (wrapped in try/catch) and schedule a best-effort compaction-policy sync (see §8). `GET /state` also calls the optional `onStateRead()` hook after building the state, which is the safe context for the compaction attempt. The client polls `GET /state` and uses the same actions; there is no custom Remote namespace or WebSocket.
+
+## 5. Data directory
+
+`config.dataDir` (default `$DSH_HOME/local-models`, where `DSH_HOME` defaults to `~/.dsh`) is resolved absolute and holds everything durable. It is deliberately outside the plugin package.
+
+```text
+<dataDir>/
+├─ models.json                  # { version: 1, models: InstalledModel[] }
+├─ models/<modelId>/<relative>  # managed downloads, one directory per installed model
+├─ downloads/downloads.json     # { tasks: [{ task, plan, dedupeKey? }] } (persisted queue)
+├─ partial/<taskId>/<index>.part# resumable bytes for one file of one task
+├─ runtime/
+│  ├─ llama-b13146/             # installed runtime (llama-server + DLLs + .dsh-runtime.json)
+│  └─ models.ini                # generated llama-server preset; removed on dispose
+└─ logs/
+   ├─ plugin.log                # boot/lifecycle breadcrumbs written by index.ts
+   └─ runtime.log               # llama-server router stdout/stderr; rotated at ~4 MiB
+```
+
+`ModelStore` owns `models.json`, the directory skeleton and managed-file deletion; `DownloadManager` owns `downloads/downloads.json` and `partial/`; `RuntimeInstaller` owns `runtime/llama-<tag>/`; `LocalModelsRuntime` owns `runtime/models.ini` and writes `logs/runtime.log`.
+
+### Persisted records
+
+`InstalledModel` (in `models.json`) stores: `id`, `name`, `description?`, `source` (`curated | huggingface | modelscope | url | local`), `repoId?`, `revision?`, `quant?`, `vendor?`, `family?`, `params?`, `license?`, `licenseUrl?`, `pageUrl?`, `files[]` (`role`, absolute `path`, `relativePath?`, `sizeBytes`, `sha256?`), `primaryFile`, `contextWindow`, `maxTokens`, `mode`, `sizeBytes`, `managed`, `verified`, `installedAt`. Paths are Host-side facts and never sent to a model.
+
+`DownloadTask` (in `downloads.json` and `/state`) stores task identity and metadata plus `status` (`queued | downloading | verifying | paused | error | completed`), byte counters, speed/ETA estimates, per-file counters and `phase`/`error` text. The persisted entry also carries the resolved plan (repo source refs, files, SHA-256, metadata; or the URL spec), which lets a restart resume using the same pinned plan. On startup, tasks that were `downloading`/`verifying` are parked as `paused`; queued tasks remain queued and are pumped again. The queue is drained one task at a time.
+
+`models/<modelId>/` directories are the only files the plugin will delete for a model. `removeManagedFiles()` resolves the directory against `modelsDir` and refuses anything outside it. Local imports (`managed: false`) only lose their registry entry.
+
+## 6. Catalog and download pipeline
+
+### Catalog
+
+`CatalogService` uses public APIs without requiring a token. Optional `HF_TOKEN` / `MODELSCOPE_API_TOKEN` are read at construction and used through `authForEndpoint`: headers are only produced for the configured origin, and downloads re-evaluate them per hop so a redirect to a CDN never receives them. Search/detail results are cached in memory for five minutes (bounded to 200 entries). HF and ModelScope failures are normalized to `CatalogError` codes (`not_found`, `gated`, `rate_limited`, `upstream_error`, `upstream_unavailable`, …) with readable messages.
+
+- **Hugging Face**: search with the GGUF filter/text-generation narrowing, detail + paginated tree at a commit, per-file SHA-256 from the tree/LFS metadata when available; gated repos are flagged and never downloaded.
+- **ModelScope**: search API, legacy repo-file listing, commit lookup; file URLs built from the endpoint + repo + revision.
+- **Curated**: searches the generated table without network. `downloadPlan('curated')` uses the variant's pinned files (size + SHA-256) and a source list containing both hubs in preference order (`DSH_LOCAL_MODELS_PREFER_SOURCE=modelscope` flips it). `DownloadManager` tries the next source when one fails.
+- **Quantization grouping** (`catalog/quant.ts`): parse the quant token from the file name/directory, group shards (`-00001-of-0000N`), skip auxiliary files (`mmproj`, `projector`, `mtp`, `dflash`), sort by the `PREFERRED_QUANTS` preference, then size; the first variant is marked `recommended`. File paths are validated as safe relative paths before use.
+- **Live sources pin a commit**: `downloadPlan()` for HF/ModelScope requires a commit SHA from detail; the plan carries it and the download uses `resolve/<commit>/<file>` (HF) or the revision file URL (ModelScope). The browser submits only source/repo/quant/revision.
+
+### Download lifecycle
+
+1. `enqueue()` resolves and sanitizes the plan, rejects duplicates of an active/paused/failed task with the same key, reserves a unique model id, creates a `queued` task, persists it and calls `pump()`.
+2. A single worker takes the next queued task. For each file it ensures `partial/<taskId>/<index>.part`, then requests the URL with `Range: bytes=<offset>-` when some bytes exist.
+   - `206` is accepted only when `Content-Range` starts at the expected offset and its total matches; `200` truncates/restarts that file; `416` is handled as a failed attempt; redirects are followed manually (max 5) and auth is recomputed per hop; a per-source error can fall through to the next pinned source (curated).
+   - Downloads stream to disk with a connect timeout and an idle timeout; progress, speed and ETA are sampled and persisted at a throttled interval.
+3. After all bytes arrive, verification runs: exact byte size against the plan (when known), SHA-256 against the expected digest (if known), and the `GGUF` magic at offset 0 of every file. A failure removes the bad partial and reports an error; the task can be retried. Direct URL downloads have no expected size; the received size is recorded and the GGUF magic is always required.
+4. On success, files are moved (rename, copying across devices if needed) into `models/<modelId>/<relative path>`; the model is registered in `models.json` with `managed: true`, the source and license metadata; the partial directory is cleaned and `onModelsChanged` → `llm/models-updated` + compaction sync fires.
+5. `pause`/`resume`/`cancel`/`retry`/`dismiss` are validated against the current status. Pausing aborts the active transfer and keeps the partial file; resume re-queues it (Range continues); cancel removes task/partial; retry resets an errored task; dismiss removes a finished/errored task record.
+
+Concurrency and crash-safety: one worker, atomic JSON writes (`writeJsonAtomic`), `.part` files, and the guard that a model directory is only created after verification all keep restarts safe. A task's persisted plan is re-validated on load; malformed entries are dropped rather than trusted.
+
+## 7. Runtime lifecycle
+
+### Detection
+
+`findRuntimeCandidates()` expands, in priority order: `config.runtime.executable` → `DSH_LLAMA_SERVER` → `$DSH_HOME/tools/llama-*/llama-server(.exe)` (newest build first; also `bin/`) → installs under `<dataDir>/runtime` → `PATH`. Configured values may be a file, an executable name missing `.exe` on Windows, or a directory. Each candidate is executed with `--version` (5 s timeout) and its version/build parsed; the first runnable candidate wins. A failed candidate does not block later ones. Detection never starts the router.
+
+### Router startup
+
+`ensureRouter()` lazily starts a single router (all lifecycle mutations are serialized through a promise chain):
+
+1. Write `<dataDir>/runtime/models.ini` from the current store:
+   `version = 1`, `[*]` with `reasoning-budget = 0`, and for each model a `[<id>]` section with `model = <absolute path, forward slashes>`, `ctx-size = <contextWindow>`, `reasoning-budget = 0` (plus `mmproj = …` if a projector file was recorded; current download/import flows do not add one).
+2. Pick a free loopback port and `randomBytes(24).toString('base64url')` as the API key (fresh per start).
+3. Spawn `llama-server` with:
+   `--models-preset <models.ini> --host 127.0.0.1 --port <port> --models-max <maxLoadedModels> --models-memory-margin <memoryMarginMiB> --no-webui --api-key <key> [runtime.extraArgs…]`
+   Working directory: `runtimeDir`; stdout/stderr append to `logs/runtime.log`; platform-specific process-tree options are used so the whole tree can be terminated.
+4. Poll `/health` (unauthenticated) and authenticated `GET /models` until healthy, within `runtime.startupTimeoutSeconds`; seed model states from the response. If the process exits or times out, the error is reported with a safe excerpt and the log path.
+
+`RuntimeInfo` intentionally never exposes the router URL or key. `ensureModelLoaded()` is the only path that returns `{ baseUrl, apiKey }` to the adapter; logs redact the key.
+
+### States and actions
+
+The router reports per-model state (`loaded`, `loading`, failed exit code, …). `LocalModelsRuntime` maps that into `RuntimeModelStatus` (`unloaded | loading | loaded | sleeping | error | missing`) and keeps a state entry with a message. `refresh()` re-reads `/models` and health for polling; `states()` is the cheap in-memory view used by `GET /state`. If the router exits unexpectedly, every non-unloaded state becomes `error`.
+
+- `startModel(id)` → `ensureModelLoaded(id)`.
+- `stopModel(id)` → `POST /models/unload?wait=1` and waits until the router reports unloaded (or terminates the router if it times out).
+- `ensureModelLoaded(id, signal)`: validates the model exists and its files exist; returns immediately on the fast path if the router already reports `loaded`; otherwise asks the router to load. Concurrent loads for the same id share one in-flight operation; cancelling a caller's wait does not cancel the underlying load. If a model was installed after the router started and is missing from the preset, the preset is rebuilt and the router restarted before retrying. Loading is followed by polling `/models` until `loaded`, `failed`, timeout, router exit or disposal; failure diagnostics are extracted from the recent `runtime.log` (e.g. out-of-memory or unsupported-architecture lines). The model is now reachable at the returned authenticated endpoint.
+- `reloadModels()` recomputes `models.ini` and restarts a running router.
+- `unloadAll()` / `dispose()`: unload all models (or terminate the tree), release state, and remove the generated preset. Windows termination uses `taskkill /T /F`; POSIX uses process groups/signals, with a timed fallback. Disposal is also hooked into the plugin's effect cleanup together with `DownloadManager.dispose()` and `RuntimeInstaller.dispose()`.
+
+`/v1/chat/completions` itself is not proxied by the plugin; the adapter talks to the router directly over loopback with the per-start key and DSH attribution headers.
+
+### Runtime installer
+
+`RuntimeInstaller` installs the pinned **b13146** assets from the manifest in `runtime-manifest.ts`:
+
+- Supported: Windows x64 (Vulkan → CPU), Linux x64 (Vulkan → CPU), macOS arm64/x64 (one archive each). Backend `auto` means the candidate list is Vulkan first, CPU second; if an asset fails at any stage, the next candidate is tried.
+- Downloads come only from the pinned GitHub URLs / asset API URLs; every redirect hop is checked against `RUNTIME_DOWNLOAD_HOSTS` (`github.com`, `api.github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com`). The size and SHA-256 are checked against the manifest **before** extraction; a mismatch aborts.
+- Downloads and extraction happen in a private `runtime/.install-<random>/` work directory. zip and tar.gz are extracted with `fflate` after normalization: absolute paths, `..`, drive letters, and escaping symlinks/hardlinks are rejected; the archive wrapper directory is stripped and POSIX executables are made executable.
+- The staged tree is swapped into `runtime/llama-b13146/` only after everything succeeds (an existing install is backed up and restored on failure). A `.dsh-runtime.json` marker records asset id, digest, tag, platform and executable; a later `install()` reuses a valid installation. `cancel()` aborts and cleans only the work directory.
+- Status progresses through `idle → checking → downloading (0.02–0.85) → verifying (0.87) → extracting (0.90) → finalizing (0.97) → ready (1.0)` (or `error` / `cancelled`). `/state` merges `installInProgress`, `installProgress` and `installError` into `RuntimeInfo`.
+- After a successful install, `index.ts` re-runs `runtime.detectRuntime()` so the new binary is picked up without a DSH restart.
+
+## 8. LLM adapter and the `local-models` route
+
+`index.ts` calls `ctx.llm.registerAdapter([config.provider], adapter)` inside an effect. `LocalModelsAdapter extends LlmAdapter` from `@deepseek-ai/dsh-llm`:
+
+- `providerInfo(provider)` → `{ id: provider, name: providerName }`.
+- `listModels(provider)` → every installed model (loaded or not), with `provider`, `id = model.id`, `name`, optional `description`, `inputModalities: ['text']`. This reads only the in-memory store: no I/O, no runtime calls.
+- `resolveModel(provider, id)` → the same fields plus `context: { contextWindow }` and `defaultMaxTokens: maxTokens`; throws `LlmError(…, 'UNKNOWN_MODEL')` if the model is not installed. It never loads weights or starts a process.
+- `stream(options)`:
+  1. Creates a linked `AbortController(signal)`; looks up the model; `runtime.ensureModelLoaded(id, signal)`.
+  2. Builds the body with `buildChatRequest()` (see below) and POSTs to `<router>/v1/chat/completions` with `authorization: Bearer <endpoint.apiKey>`, `content-type`, `accept: text/event-stream`, and DSH's `attributionHeaders()`.
+  3. Non-2xx responses are classified (`401/403`, `404`, `429` with `Retry-After`, `5xx`, network errors, …) into DSH `LlmFailure`s via `parseHttpFailure`/`classifyHttpFailure`. A JSON error body is handled as a failure. SSE is parsed (including `event: error` and `data: [DONE]`); each OpenAI chunk is translated into DSH `StreamChunk`s (text `block-start`/`delta`/`block-end`, reasoning blocks, tool-call blocks with JSON-string arguments and stable ids, usage).
+  4. `closeChunks()` closes every open block; usage (when captured) is emitted; then exactly one `finish` chunk is emitted with the finish reason. The whole body is wrapped in a `try/catch` so abort, HTTP errors, malformed SSE and mid-stream failures still yield closed blocks + one terminal `finish`; errors are normalized (abort → `aborted`, etc.).
+
+Message mapping (`history.ts`):
+
+- **light**: only genuine user input and source-less request inputs, stripped of `<system-reminder>` blocks; a short `system` message from `lightSystemPrompt` (or a caller-supplied one-shot `system`); system/developer/tool messages and tool traffic are dropped; no tools are sent.
+- **standard**: folds all system/developer instructions (in order) into one leading `system` message; keeps user/assistant text and tool calls, tool results, and the active `tools` schemas. Reasoning blocks are not replayed into local history. Non-text content becomes deterministic placeholders.
+- `max_tokens` is the request's `maxTokens` when supplied, otherwise the model's remembered `maxTokens`; `temperature` and non-empty `stop` sequences pass through when supplied. No other sampling fields are added.
+
+The adapter never reads files, starts processes or logs prompt content. Models are announced to DSH via `llm/models-updated`; the selector resolves metadata through `listModels` + `resolveModel`.
+
+### Compaction compatibility bridge
+
+`compaction-basic` defaults to a 65,536-token `headroomTokens`, which is negative for an 8K-context local model. Switching an existing session to such a model can fail with `MODEL_SWITCH_COMPACTION_FAILED` before this adapter is reached.
+
+`index.ts` injects the optional `configEditor` service and defines `scheduleCompactionSync()`, a best-effort attempt to keep generated policies in step. It is triggered by (a) `notifyModelsUpdated()` after the installed-model set changes, and (b) `onStateRead()` from `GET /state` (the settings page polls it) — **not** from the plugin's startup transaction, because DSH's ConfigEditor rejects edits queued from inside the loader/HMR transaction. `scheduleCompactionSync()` only schedules when the model signature `(id, contextWindow, maxTokens)` differs from the last successful run; a failed run leaves the signature unchanged so a later trigger retries. Transient conflicts are retried (nested-HMR errors in `index.ts` with 800 ms × attempt backoff; "entry no longer available/active" inside `syncCompactionPolicies()` with 500 ms × attempt backoff, up to 4 attempts), and persistent errors are logged through a de-duplicated warning.
+
+Eligibility is checked first in `syncCompactionPolicies()`:
+
+- the `configEditor` must be present and a `compaction-basic` row must be found by `id: compaction-basic` or module name `@deepseek-ai/dsh-compaction-basic` in `editor.configuration()`;
+- the row must be **top-level and live**: `entry.fiber !== undefined`. ConfigEditor only addresses top-level profile rows. DSH Desktop 0.3.0-rc.3 embeds `compaction-basic` inside agent-preset plugin lists (inside a `compaction` group: `preset-standard`, `preset-ptc`, `preset-cordis`, …), where entries have no live fiber; those are left untouched and the function returns `false` silently.
+
+When eligible, for every installed model with `contextWindow − maxTokens ≥ 512` it writes an exact policy into the effective `compaction-basic` configuration:
+
+- `provider` = configured provider, `model` = model id;
+- `headroomTokens = min(2048, max(64, floor((contextWindow − maxTokens) × 0.2)))`;
+- `maxTokens = max(64, min(maxTokens, 1024, floor(contextWindow / 8)))`;
+- `thresholdRatio = 0.8`, `retainRatio = 0.16`.
+
+`mergeCompactionConfig()` keeps every policy whose `provider` differs (and all other compaction fields), replaces only entries for this provider, and appends the freshly computed set. If the effective config already matches, no edit is issued. Models whose `contextWindow − maxTokens < 512` are skipped because no valid budget exists. On the default DSH Desktop composition the bridge is therefore a no-op: the README tells users to start a new conversation with the local model when a switch fails, or to add manual `modelPolicies` as an advanced option.
+
+## 9. Security and failure boundaries
+
+- **Trusted code, untrusted data.** Model repositories are data sources only: `.gguf` files are fetched; repository scripts, READMEs and binaries are never executed. GGUF files are still untrusted input to llama.cpp (see SECURITY.md).
+- **Paths.** Every model-relative path from a plan or archive is normalized and validated (`isSafeRelativePath`); managed deletion is confined to `modelsDir`; imports must be absolute `.gguf` files; archive extraction rejects escapes.
+- **Network.** Catalog and download requests validate URLs and origins; redirects are followed manually with an allow-list (runtime installer) or per-hop auth recomputation (downloads) so tokens never leak to a different host. Download URLs come from the Host's catalog plan, not from the browser.
+- **Secrets.** The router key is random per start, never returned by `/state`, and redacted from logs. HF/ModelScope tokens, when set, are only sent to their configured origin. Local files and prompts are never sent to a model or third party by this plugin.
+- **API surface.** One same-origin, authenticated prefix route on DSH's own server; no custom listener, no unauthenticated endpoints, no CORS widening. JSON bodies are bounded and validated; domain errors are mapped to stable codes and readable messages.
+- **Failure isolation.** Installer failures never damage an existing runtime; download failures never install partial models; router crashes mark active models as errors and are surfaced in `/state`; compaction sync failures are logged only; optional services (`webServer`, `configEditor`) are injected and their absence is non-fatal (the headless plugin still registers the LLM provider and runtime).
+
+## 10. Known architectural limits
+
+- One router process and one active download at a time; `maxLoadedModels` caps concurrently loaded models. The runtime is built around llama-server's router API, not a generic OpenAI-compatible server.
+- Text only: the adapter advertises `inputModalities: ['text']` and history maps non-text content to placeholders. `mmproj` is understood by the preset generator but no current flow adds one and import rejects `mmproj` files.
+- Reasoning budget is forced to 0 in the generated preset; reasoning chunks are still parsed if a build emits them.
+- The LLM adapter caches nothing; every call reads the in-memory `ModelStore`, and `GET /state` calls `runtime.refresh()` (a cheap loopback probe) on each poll.
+- The browser page relies on polling `/state` for task progress and runtime status; there is no push channel.
+- Compaction-policy sync is deliberately limited: it only runs when DSH's optional `configEditor` is present **and** the profile exposes a top-level, live `compaction-basic` row whose entry has a fiber. DSH Desktop 0.3.0-rc.3 embeds `compaction-basic` in agent presets (nested, no live fiber), so the bridge safely skips there; switching an existing large conversation to a small-context local model can still fail with `MODEL_SWITCH_COMPACTION_FAILED`. The workaround is a new conversation with the local model, or manual `modelPolicies` (README → Compaction compatibility).

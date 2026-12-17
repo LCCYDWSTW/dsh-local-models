@@ -1,0 +1,114 @@
+name: Bug report
+description: Report a reproducible problem with dsh-local-models.
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug. Please search existing issues and read the [README FAQ](https://github.com/LCCYDWSTW/dsh-local-models#faq) first.
+
+        **Do not include** API keys, Hugging Face / ModelScope tokens, private prompts or session contents, model files, or unredacted usernames and local paths. For a security vulnerability, use [GitHub Security Advisories](https://github.com/LCCYDWSTW/dsh-local-models/security/advisories/new) instead of a public issue.
+  - type: input
+    id: plugin-version
+    attributes:
+      label: Plugin version
+      description: Shown on the Plugins page or the Local models page.
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: input
+    id: dsh-version
+    attributes:
+      label: DeepSeek Harness version
+      description: Include whether you use DSH Desktop or `dsh web`.
+      placeholder: "0.3.0-rc.3 (Desktop)"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows 11
+        - Windows 10
+        - Linux
+        - macOS
+        - Other (describe in the report)
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: CPU / GPU / VRAM
+      description: For example, RTX 4060 Laptop GPU 8 GB; integrated GPU; Apple silicon.
+  - type: dropdown
+    id: install
+    attributes:
+      label: How was the plugin installed?
+      options:
+        - GitHub Release .tgz via Plugins → Add plugin (local path)
+        - Local directory / link via Plugins → Add plugin
+        - CLI (dsh plugin --profile ... add ...)
+        - Git URL
+        - Other / not sure
+    validations:
+      required: true
+  - type: dropdown
+    id: runtime
+    attributes:
+      label: Which llama-server was used?
+      options:
+        - Managed runtime installed by the plugin (b13146)
+        - Existing llama-server from DSH tools (e.g. b12823)
+        - runtime.executable / DSH_LLAMA_SERVER (custom build)
+        - No engine detected / engine install failed
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model and quantization (if relevant)
+      placeholder: "e.g. Qwen3-1.7B Q4_K_M (local import) or Qwen2.5-0.5B-Instruct Q4_K_M (curated)"
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Minimal, ordered steps from a known state.
+      placeholder: |
+        1. Open Settings → Local models
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What actually happened
+      description: Include the full error message and any error code (for example MODEL_SWITCH_COMPACTION_FAILED).
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs (redacted)
+      description: Relevant lines from <dataDir>/logs/plugin.log or logs/runtime.log, and the Plugins install dialog output. Remove secrets, tokens, prompts and personal paths.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Pre-flight checks
+      options:
+        - label: I searched existing issues and the README FAQ.
+          required: true
+        - label: I removed API keys, tokens, private prompts and personal paths from this report.
+          required: true
+        - label: This is not a security vulnerability (those go through GitHub Security Advisories).
+          required: true

@@ -1,0 +1,22 @@
+# Default configuration for dsh-local-models. Every value can be overridden
+# by a row with `id: local-models` in the profile's own cordis.patch.yml.
+- insert:
+    - id: local-models
+      name: dsh-local-models
+      config:
+        provider: local-models
+        providerName: 本地模型
+        # Empty means $DSH_HOME/local-models. Models and the runtime live
+        # outside the plugin package so upgrades never delete them.
+        dataDir: ''
+        contextWindow: 8192
+        maxTokens: 1024
+        defaultMode: light
+        maxLoadedModels: 1
+        lightSystemPrompt: '你是一个乐于助人的中文助手。回答简洁、准确，不使用工具或特殊标记。'
+        runtime:
+          executable: ''
+          extraArgs: []
+          startupTimeoutSeconds: 120
+          memoryMarginMiB: 512
+

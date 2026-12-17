@@ -1,0 +1,56 @@
+name: Feature request
+description: Suggest an improvement or a new capability for dsh-local-models.
+title: "[Feature]: "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea! Please describe the problem first and search existing issues for duplicates. Note the 1.0.0 scope: text-only GGUF models through llama.cpp `llama-server`; image/vision input, audio, training and third-party runtimes are not supported. See the README's known limitations.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What are you trying to do, and what gets in the way today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: What would you like the plugin to do? UI and configuration sketches are welcome.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Other tools, workarounds, or designs you have tried.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Model library / catalog
+        - Downloads and verification
+        - llama.cpp runtime and installer
+        - Model selector / LLM adapter / chat
+        - Settings page and accessibility
+        - Documentation and translations
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Hardware, DSH version, model, screenshots or links that help explain the request.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Pre-flight checks
+      options:
+        - label: I searched existing issues and the README for this request.
+          required: true
+        - label: This request is not about image/audio input, training, or an Ollama/LM Studio runtime (out of scope for 1.0.0).

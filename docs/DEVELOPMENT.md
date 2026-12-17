@@ -1,0 +1,220 @@
+# Development guide
+
+This guide covers building, testing, manually exercising and releasing `dsh-local-models`. For the module map and data flows see [ARCHITECTURE.md](ARCHITECTURE.md); for contribution rules see [CONTRIBUTING.md](../CONTRIBUTING.md).
+
+## 1. Prerequisites
+
+- **Node.js 24** (CI and the verified build use it). `package.json` accepts `node >= 22.19`, but Node 24 is the supported development toolchain (the test runner relies on modern `node:test` and TypeScript execution through `tsx`).
+- **npm** (the repository commits `package-lock.json` and uses `npm ci`).
+- **Git**.
+- To run the plugin: **DeepSeek Harness 0.3.0-rc.3** (Desktop, or `dsh web`).
+- Optional for the runtime integration test: a real `.gguf` file and a usable `llama-server`.
+- Optional for live checks: network access to Hugging Face / ModelScope; `gh` for the GitHub Releases manifest check; `HF_TOKEN` / `MODELSCOPE_API_TOKEN` only if you hit rate limits.
+
+No GPU is required for unit tests. Nothing in `npm test` calls the public internet.
+
+## 2. Quick start
+
+```bash
+npm ci
+npm run build
+npm test
+npm run verify
+```
+
+`npm test` runs a build first and then the whole suite; `npm run verify` must run after a build because it checks the emitted `lib/` artifacts and the release files.
+
+| Script | What it does |
+| --- | --- |
+| `npm run clean` | Removes `lib/`. |
+| `npm run build` | `clean` → `tsc -p tsconfig.json` (Host + shared → `lib/host`, `lib/shared`, `.d.ts`) → `tsdown --config tsdown.config.ts` (browser client → `lib/client.js` + source map). |
+| `npm run typecheck` | `tsc -p tsconfig.json --noEmit`; checks the Host graph only (the client is built by tsdown/esbuild and is covered by its tests). |
+| `npm test` | Build, then `node scripts/run-tests.mjs`. |
+| `npm run test:unit` | Run the test runner without rebuilding (use after a build). |
+| `npm run build:curated` | Regenerate `src/host/curated-data.ts` from live Hugging Face + ModelScope metadata. |
+| `npm run pack` | Build, then `npm pack` (creates `dsh-local-models-<version>.tgz`). |
+| `npm run verify` | Release preflight: package manifest/exports, required files, built bundle markers, icon, locale files, and a scan for local paths/secrets in sources and READMEs. |
+
+`lib/` is **tracked on purpose** so a GitHub checkout can be linked or installed without a build step; after changing `src/`, run `npm run build` and commit the refreshed output with your change. `release/` and `*.tgz` are git-ignored. Do not commit `node_modules/`.
+
+## 3. Repository layout
+
+```text
+src/
+  shared/        contracts.ts (wire/persist types), constants.ts (ids, version, route)
+  host/          Node-side plugin; entry src/host/index.ts
+    catalog/     HF + ModelScope clients, curated accessors, quant parsing, paths, errors
+    runtime*     router manager, contract, manifest, installer
+    adapter*     DSH LLM adapter, history mapping, SSE parsing
+    downloads*   durable download queue + verification
+    store.ts     ModelStore (models.json)
+    compaction.ts  compaction-basic policy bridge
+  client/        browser settings page (React, bundled by tsdown)
+tests/           node:test suites (TypeScript via tsx, plus client.test.mjs)
+scripts/         maintenance + smoke + preflight scripts
+docs/            this guide, ARCHITECTURE.md
+.github/         CI/release workflows and issue/PR templates
+cordis.patch.yml Default plugin row (id: local-models)
+locale/          en.json / zh.json bundle metadata
+```
+
+`src/host/**` and `src/shared/**` are compiled by `tsc` (NodeNext, strict, declarations). `src/client/**` is excluded from `tsconfig.json` and bundled by `tsdown`:
+
+- `lib/client.js` is wrapped in DSH's module loader format
+  (`window.__ModuleLoader__.load({ id: "dsh-local-models", factory: (require) => { … return module.exports; } })`);
+- React and `react/jsx-runtime` remain external module-table imports; everything else is inlined;
+- `npm run verify` asserts the module-loader banner/footer, presence of `apply`/`inject`, and that no DSH client primitive package is imported as a module.
+
+The package `files` list is `lib`, `cordis.patch.yml`, `locale/*.json`, `docs`, `icon.svg`, the two READMEs, `LICENSE`, `NOTICE`, `SECURITY.md` and `CHANGELOG.md`. At install time DSH reads `package.json` (`main`, `exports`, `dsh.bundle.patch`, `dsh.client`) and the `cordis.patch.yml` row.
+
+## 4. Tests
+
+Run everything, or a focused file:
+
+```bash
+npm test
+node --import tsx --test tests/compaction.test.ts
+node --import tsx --test tests/client.test.mjs
+npm run typecheck
+```
+
+`scripts/run-tests.mjs` finds every `tests/*.test.{ts,mjs,js}` and runs it with `node --import tsx --test --test-concurrency=1`. Tests use loopback HTTP mock servers and `mkdtemp` directories; they must not reach the public internet.
+
+| Suite | Covers |
+| --- | --- |
+| `tests/adapter.test.ts` | The adapter end to end against a local OpenAI-SSE mock: auth/attribution headers, light/standard request bodies, streaming text/reasoning/tool calls, usage, errors, cancellation, mode switching. |
+| `tests/adapter-raw.test.ts` | Pure adapter pieces: SSE parsing, history shaping, chunk translation, usage/error classification, URL joining, metadata reads, pre-load cancellation. |
+| `tests/catalog-parse.test.ts` | Quant parsing/grouping, URL builders, response mappers, generated curated-data sanity (no network). |
+| `tests/catalog.test.ts` | `CatalogService` with mock HF/ModelScope servers: search, detail/tree pagination, gated errors, retries, cache, curated search. |
+| `tests/downloads.test.ts` | `DownloadManager` against local mock servers: URL/repo plans, Range resume, 200 restart, SHA-256/magic checks, pause/resume/cancel/retry/dismiss, persistence across restart, traversal rejection. |
+| `tests/runtime-unit.test.ts` | Runtime units: preset generation, `--version` parsing, candidate priority, router model extraction, load diagnostics, error formatting, hardware parsing/caching, process-tree termination. |
+| `tests/runtime-installer.test.ts` | Offline installer tests with tiny synthetic zip/tar.gz archives: manifest pinning and ordering, install/reuse, concurrent installs, progress, fallbacks, checksum/size rejection, archive traversal/symlink rejection, host allow-list, cancellation, platform support. |
+| `tests/runtime.test.ts` | Real `llama-server` integration: load → chat → unload, concurrency, cancel, failure diagnosis, dispose. **Skipped** when no test GGUF is found (or no runtime can be detected). |
+| `tests/compaction.test.ts` | Compaction policy maths, merge preservation, sync behaviour with a config editor stub, best-effort failure handling, and that preset-embedded rows without a live fiber are left untouched (8 tests). |
+| `tests/client.test.mjs` | Client pure helpers, dictionary completeness, key copy and bundle-related checks (plain Node test). |
+
+### Runtime integration test
+
+`tests/runtime.test.ts` reads a GGUF path from `DSH_LOCAL_MODELS_TEST_GGUF`, falling back to `DSH_TEST_GGUF`. There is no hard-coded machine path: when neither variable points at an existing file larger than 1 MiB, the test is skipped with a message (it does not fail). A usable `llama-server` must be detectable (or configured via the runtime environment) for the test to pass. The test creates its own temporary data directory, so it never touches your real `local-models` data. A real run takes roughly 40–60 seconds.
+
+The release machine's full run used this variable: **121 tests passed** (including the real load → chat → unload cycle). CI leaves the variable unset, so the integration test is skipped there and the suite stays offline.
+
+```powershell
+$env:DSH_LOCAL_MODELS_TEST_GGUF = 'D:\models\Qwen3-1.7B-Q4_K_M.gguf'
+npm run test:unit
+```
+
+## 5. Manual testing in DSH
+
+1. Build: `npm run build`.
+2. Install the plugin in one of these ways:
+   - **Plugins → Add plugin** with the absolute path of this checkout as the spec (records a `link:` dependency — the development install), or
+   - install a packed `.tgz` (`npm run pack`), or
+   - for a `dsh web` profile: `dsh plugin --profile web add "<absolute path>"`.
+   Enable the bundle and follow any restart prompt. Rebuilding `lib/` while DSH is running is not guaranteed to reload either half; restart DSH after rebuilding to test a new build.
+3. Open **Settings → Local models**.
+4. Useful paths for debugging:
+   - `<DSH_HOME>/profiles/<profile>/cordis.patch.yml` — profile config (override the `local-models` row here);
+   - `<dataDir>/logs/plugin.log` — boot breadcrumbs (`apply start`, runtime detection, API registration, compaction sync);
+   - `<dataDir>/logs/runtime.log` — the `llama-server` router log (model load failures, OOM, …);
+   - `<dataDir>/models.json`, `<dataDir>/downloads/downloads.json` — persisted state to inspect while the app is stopped.
+5. If the settings section does not appear, confirm the Plugins page shows `dsh-local-models` enabled, the `local-models` row is active, and the browser console/DSH Host log has no module-loader error.
+
+For repeated iteration on the Host side you can drive the same API directly, for example `GET http://127.0.0.1:<dsh-web-port>/dsh-local-models/api/state` with DSH's session credentials; the route requires DSH's normal authentication (`auth: 'required'`).
+
+## 6. Common changes
+
+### Configuration fields
+
+1. Add the field and description in `src/host/config.ts` (`ConfigSchema`, interface, defaults, `resolveConfig` clamping).
+2. Mirror the default in `cordis.patch.yml` (and in the docs' configuration table, both READMEs).
+3. Thread it to the consumer (runtime args, adapter options, store defaults, …).
+4. Add tests (config parsing/clamping, and the consumer).
+5. Update `docs/ARCHITECTURE.md` if the field changes behaviour or data layout.
+
+Remember: `contextWindow`, `maxTokens` and `defaultMode` are read when a model is installed; changing them later does not rewrite existing `models.json` records.
+
+### Refreshing the curated catalog
+
+`src/host/curated-data.ts` is generated; **do not edit it by hand**. Seeds live in `scripts/build-curated.mjs` (`SEEDS`).
+
+```bash
+npm run build:curated            # all seeds; needs network access to both hubs
+node scripts/build-curated.mjs --only Qwen/Qwen3-8B-GGUF
+HF_ENDPOINT=https://hf-mirror.com npm run build:curated
+```
+
+The script pins the current commit on both Hugging Face and ModelScope, collects every `.gguf` file with size and SHA-256, and requires the two hubs to agree on the file set before writing the file. Tokens (if set) are sent only to the matching origin. After regenerating: inspect the diff (`CURATED_GENERATED_AT`, revisions, sizes, licenses), run `node --import tsx --test tests/catalog-parse.test.ts tests/catalog.test.ts`, and update the catalog table in both READMEs if entries or sizes changed. The generated file is shipped inside the package, so a refresh is a normal code change.
+
+Live smoke test (optional, talks to real hubs and is **not** part of `npm test`):
+
+```bash
+npx tsx scripts/smoke-catalog.mjs
+npx tsx scripts/smoke-catalog.mjs --skip-hf          # ModelScope only
+npx tsx scripts/smoke-catalog.mjs --download-small --prefer=modelscope
+```
+
+### Updating the pinned llama.cpp runtime
+
+The pin lives in `src/host/runtime-manifest.ts` (`RUNTIME_RELEASE_TAG`, `RUNTIME_RELEASE_PUBLISHED_AT`, `ASSET_SPECS`). To move to a newer official release:
+
+1. Read the GitHub release and its assets (e.g. `gh api repos/ggml-org/llama.cpp/releases/tags/<tag>`); pick the Windows x64 Vulkan/CPU, Linux x64 Vulkan/CPU and macOS arm64/x64 assets.
+2. Update the tag, published time and each asset's file name, asset id, size, SHA-256, backend, archive type, executable and wrapper directory. The file-name pattern and asset-id/label expectations are enforced by `validateRuntimeManifest()`.
+3. Update the bundled tests (`tests/runtime-installer.test.ts` has a few assertions on the pinned tag/marker) and the docs that mention the build (READMEs, SECURITY.md, NOTICE).
+4. Verify the pin offline, then live, then optionally install and run it:
+   ```bash
+   node scripts/verify-runtime-manifest.mjs
+   node scripts/verify-runtime-manifest.mjs --live
+   node scripts/verify-runtime-manifest.mjs --install --backend=cpu --run
+   node scripts/verify-runtime-manifest.mjs --install --run --keep --dir=<path>
+   ```
+   `--live` compares the manifest with the GitHub Releases API (falling back to the authenticated `gh` CLI); `--install` downloads the asset into a temporary directory and runs the real installer; `--run` executes `llama-server --version`. Use `--force` to reinstall a present copy.
+
+### Downloads, catalog and runtime internals
+
+- Download plan shape and source fallback: `src/host/catalog.ts` (`downloadPlan`, `resolveFileRequest`, `CatalogDownloadPlan` in `catalog/types.ts`), consumed by `src/host/downloads.ts`. Always add a local mock-server test; never make a default test depend on the network.
+- Runtime launch args/preset: `src/host/runtime.ts` (`buildModelsPreset`, `startRouterInternal`). Behaviour that depends on router responses should be covered by `tests/runtime-unit.test.ts` or the integration test.
+- Runtime installer: pinned manifest + allow-listed hosts + safe extraction. New archive types/paths need traversal and symlink tests.
+- Compaction bridge: `src/host/compaction.ts`; `syncCompactionPolicies` is called from `index.ts` on model-set changes and from the `GET /state` read hook (`onStateRead`), never from the startup transaction. It may only edit a **top-level, live** `compaction-basic` row (`entry.fiber !== undefined`); DSH Desktop 0.3.0-rc.3 embeds compaction in agent presets (nested entries have no live fiber) and is intentionally left untouched. Keep it best-effort and never let a config-edit failure break model operations. If you change the eligibility rules or formulas, update both READMEs and the tests in `tests/compaction.test.ts`.
+- Client: `src/client/locales.ts` has both dictionaries; any new key must be added to both (the client test enforces coverage). Use only the `--dsw-alias-*` tokens in `styles.ts`; do not import DSH client primitives.
+
+## 7. CI and release
+
+### CI (`.github/workflows/ci.yml`)
+
+Triggers on pushes to `main`, on pull requests, and on manual dispatch. It runs Node 24 on `ubuntu-latest` and `windows-latest` (fail-fast disabled):
+
+`npm ci` → `npm run build` → `npm test` → `npm run verify`
+
+No secrets are needed. Tests are offline; the runtime integration test is skipped because no test GGUF is present on the runners.
+
+### Release (`.github/workflows/release.yml`)
+
+The release is driven by a version tag. There is **no npm publish step and no npm token** — the deliverable is the packed `.tgz` attached to a GitHub Release.
+
+1. Bump the version in all three places:
+   - `package.json` → `version` (and refresh `package-lock.json`: e.g. `npm install --package-lock-only`, or `npm version <x.y.z> --no-git-tag-version` which updates both);
+   - `src/shared/constants.ts` → `PLUGIN_VERSION` (the version shown on the page and in `/state`);
+   - `CHANGELOG.md` → add a new dated section at the top (keep the existing style: `Added` / `Changed` / `Fixed`).
+   Update the README install filenames if the version is mentioned there, and any pinned notes in docs.
+2. Run locally: `npm ci`, `npm test`, `npm run verify`.
+3. Commit the release, then create and push a tag matching the package version with a leading `v`:
+   ```bash
+   git tag v1.0.0
+   git push origin main
+   git push origin v1.0.0
+   ```
+4. The workflow (permissions `contents: write`) checks that the tag equals `package.json`'s version (fails before building on a mismatch), runs `npm ci`, `npm run build`, `npm test`, `npm run verify`, runs `npm pack`, writes `SHA256SUMS.txt`, and attaches both files to the GitHub Release for that tag. The built-in `GITHUB_TOKEN` is used through `GH_TOKEN`; no repository secrets are required.
+5. Re-running the workflow for the same tag uploads the assets again (the workflow creates the release if missing and uploads with `--clobber` otherwise).
+6. Check the release page: `dsh-local-models-<version>.tgz`, `SHA256SUMS.txt`, and generated release notes. Test the install once from the release archive (see README → Installation).
+
+Do **not** commit tarballs, local data directories, logs or credentials. `lib/` is tracked intentionally: commit the freshly rebuilt output together with source changes, and never commit a stale or partial `lib/`. The release artifact is produced by CI from the tagged commit (same tracked `lib/`).
+
+## 8. Before you open a pull request
+
+- `npm run build`, `npm test`, `npm run verify` all pass locally.
+- New behaviour has tests; bug fixes have a regression test.
+- Both README languages and `docs/` are updated if user-visible behaviour or config changes.
+- `CHANGELOG.md` has an entry under `Unreleased` (or the next version) for user-visible changes.
+- `git diff --check` is clean; no secrets, local paths (`C:\Users\…`), tokens, model weights, runtime binaries or `node_modules` are included, and the tracked `lib/` matches the current `src/`.
+- Read [CONTRIBUTING.md](../CONTRIBUTING.md) for scope, commit and issue conventions.
