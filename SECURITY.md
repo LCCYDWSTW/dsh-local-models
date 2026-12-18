@@ -55,7 +55,7 @@ files in a report.
   GitHub Releases is a network dependency for first-time runtime installation.
 - Model licenses vary. Downloading a model does not grant rights beyond its
   license; check the license link shown before downloading. Gated or private
-  repositories are not supported for download in 1.0.0.
+  repositories are not supported for download in 1.0.1.
 - The optional compaction compatibility bridge edits DSH's `compaction-basic`
   configuration only for this plugin's provider, and only when a top-level,
   active row is addressable; other provider policies and other settings are

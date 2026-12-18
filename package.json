@@ -1,6 +1,6 @@
 {
   "name": "dsh-local-models",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Local GGUF model library and runtime manager for DeepSeek Harness: search, download, start and stop local models, then pick them in the native model selector.",
   "type": "module",
   "main": "./lib/host/index.js",

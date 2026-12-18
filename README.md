@@ -21,7 +21,7 @@ The plugin is a DSH **bundle**: the Host half registers the LLM adapter and the 
 
 - **Settings page** — *Model library*, *Installed* and *Add model* tabs, live engine/hardware status, task progress, bilingual (Chinese/English) copy and light/dark-aware styling.
 - **Curated catalog** — eight pinned GGUF models covering Qwen, DeepSeek, Llama, Gemma, Mistral, Phi and gpt-oss, including two that are under 1 GB at their recommended quantization. Every curated file is pinned to a commit, byte size and SHA-256, and each curated entry locks both a Hugging Face and a ModelScope source (sizes and hashes must agree). If the first source fails, the download automatically tries the other one.
-- **Live discovery** — search public Hugging Face and ModelScope repositories, inspect a repository and its GGUF files, group quantizations (including multi-part shards), and see license metadata before downloading.
+- **Live discovery** — search public Hugging Face and ModelScope repositories, inspect a repository and its GGUF files, group quantizations (including multi-part shards), filter the current results by publisher in a compact dropdown, and see license metadata before downloading. The source selector carries a short hint: *Curated* is the built-in, verified, offline-browsable catalog, while online results are public repositories whose publisher is the uploader (author or organisation), not necessarily the original model vendor.
 - **Safe, resumable downloads** — one queue, persisted across restarts, HTTP `Range` resume (`206` is validated, a `200` restarts only that file), pause/resume/cancel/retry/dismiss, size + SHA-256 + `GGUF` header checks, manual redirect following with per-origin auth, and a direct-URL mode with optional SHA-256.
 - **Managed llama.cpp runtime** — one-click install of the pinned official llama.cpp release **b13146** for Windows x64, Linux x64 and macOS arm64/x64: manifest-pinned asset URLs, byte length and SHA-256 checked before extraction, path-safe zip/tar.gz extraction, staged atomic replacement and no admin rights. An existing `llama-server` (detected or configured) can be used instead; build b12823 drove the verified load/chat run, and build b13146 was installed and checked with `--version`.
 - **Router lifecycle** — a single lazily started `llama-server` router serves all installed models; start/stop a model, reload the preset after changes, load on first chat use, poll state, and release VRAM deterministically (including the whole child process tree).
@@ -37,12 +37,12 @@ The plugin is a DSH **bundle**: the Host half registers the LLM adapter and the 
 - **Node.js ≥ 22.19** is required by the package; the CI workflow and the verified build use **Node 24**.
 - A 64-bit platform covered by the runtime installer (see the table below), or a compatible `llama-server` you install yourself.
 - **pnpm** for installing the plugin from the CLI (DSH Desktop/Web's Plugins page uses the package manager supplied by DSH).
-- Only **GGUF text models** are supported. Vision/image input, audio, training and fine-tuning are out of scope for 1.0.0; neither `mmproj` projectors nor `--mmproj` are used.
+- Only **GGUF text models** are supported. Vision/image input, audio, training and fine-tuning are out of scope for 1.0.1; neither `mmproj` projectors nor `--mmproj` are used.
 
 **Tested in a real app**
 
 - **Windows 11 x64 + NVIDIA GeForce RTX 4060 Laptop GPU (8 GB VRAM)** with DSH Desktop 0.3.0-rc.3, exercised through the real plugin API: the plugin was installed from an absolute local directory and enabled; the *Local models* settings section registered live; the curated catalog exposed all 8 entries; a real ModelScope search succeeded; a local Qwen3-1.7B GGUF was imported by reference and went through start → chat → stop on the managed `llama-server` router (build b12823); the curated Qwen2.5-0.5B-Instruct download (491 MB) was fetched through the ModelScope fallback and passed the size, SHA-256 and GGUF checks; pause/resume and mode switching worked; deleting an external import kept the original file, and re-importing it worked. The pinned b13146 runtime installed successfully and passed its `--version` check; it was not used for a chat run. **b12823** (`$DSH_HOME/tools/llama-b12823`) drove the actual load/chat run, while **b13146** (`<dataDir>/runtime/llama-b13146`) was installed and verified with `--version`.
-- The automated suite runs offline against local mock servers (plus one opt-in runtime integration test that needs a real GGUF and `llama-server`). On that Windows machine, with `DSH_LOCAL_MODELS_TEST_GGUF` pointing at the test GGUF, the full `npm test` run passed **121 tests**, including a real load → chat → unload round trip. Without that variable the runtime integration test is skipped.
+- The automated suite runs offline against local mock servers (plus one opt-in runtime integration test that needs a real GGUF and `llama-server`). On that Windows machine, with `DSH_LOCAL_MODELS_TEST_GGUF` pointing at the test GGUF, the full `npm test` run passed **122/122 tests**, including a real load → chat → unload round trip. Without that variable the runtime integration test is skipped, so CI (which has no test GGUF) reports **121 passed + 1 skipped**.
 - The settings UI is covered by client logic/copy tests; no pixel-level, screenshot-by-screenshot visual review is claimed for this release.
 
 **Not verified end-to-end**
@@ -67,19 +67,19 @@ The plugin is a DSH **bundle**: the Host half registers the LLM adapter and the 
 
 ## Installation
 
-> **1.0.0 is distributed through GitHub Releases, not npm.** The release workflow packs the plugin and attaches it to a GitHub Release and needs no npm token. The package is not currently installable by its name from the npm registry.
+> **1.0.1 is distributed through GitHub Releases, not npm.** The release workflow packs the plugin and attaches it to a GitHub Release and needs no npm token. The package is not currently installable by its name from the npm registry.
 
 The install entry point is DSH's own **Plugins** page (DSH 0.3.0-rc.3: sidebar → **Plugins** → **Add plugin**; Chinese UI: 侧边栏「插件」→「添加插件」). The dialog reads the package spec you type and installs it with pnpm, so the plugin becomes a profile dependency of DSH rather than a folder copied by hand.
 
 ### Option A — GitHub Release archive (recommended)
 
 1. Open the [Releases](https://github.com/LCCYDWSTW/dsh-local-models/releases) page and download the release assets:
-   - `dsh-local-models-1.0.0.tgz` — the package produced by `npm pack` (built Host and browser files included);
+   - `dsh-local-models-1.0.1.tgz` — the package produced by `npm pack` (built Host and browser files included);
    - `SHA256SUMS.txt` — the SHA-256 of the archive.
-   Optionally verify it: `sha256sum -c SHA256SUMS.txt` on Linux/macOS, or `Get-FileHash .\dsh-local-models-1.0.0.tgz -Algorithm SHA256` in PowerShell.
+   Optionally verify it: `sha256sum -c SHA256SUMS.txt` on Linux/macOS, or `Get-FileHash .\dsh-local-models-1.0.1.tgz -Algorithm SHA256` in PowerShell.
    Use the release `.tgz` for installation. The automatically generated "Source code" archives are repository snapshots rather than the artifact CI built and verified for this release.
 2. In DSH, open **Plugins** in the sidebar and choose **Add plugin**.
-3. In the package/address field enter the **absolute path** to the downloaded file, for example `C:\Users\you\Downloads\dsh-local-models-1.0.0.tgz` or `/home/you/Downloads/dsh-local-models-1.0.0.tgz`. Choose **Install**.
+3. In the package/address field enter the **absolute path** to the downloaded file, for example `C:\Users\you\Downloads\dsh-local-models-1.0.1.tgz` or `/home/you/Downloads/dsh-local-models-1.0.1.tgz`. Choose **Install**.
 4. DSH inspects the package, installs it (with its single runtime dependency, `fflate`), and offers **Enable now** (立即启用). Enable the bundle. Restart DSH only if the dialog asks you to.
 5. Open **Settings → Local models** (设置 → 本地模型) to confirm the page is there.
 
@@ -101,7 +101,7 @@ Then use **Plugins → Add plugin** and enter the absolute path of that director
 The 0.3.0-rc.3 CLI forwards everything after the profile name to pnpm:
 
 ```powershell
-dsh plugin --profile web add "C:\Users\you\Downloads\dsh-local-models-1.0.0.tgz"
+dsh plugin --profile web add "C:\Users\you\Downloads\dsh-local-models-1.0.1.tgz"
 # or a built checkout directory:
 dsh plugin --profile web add "C:\dev\dsh-local-models"
 ```
@@ -112,11 +112,11 @@ Use the profile you actually boot (a bare `dsh web` boots `web`). For DSH Deskto
 
 - In DSH 0.3.0-rc.3 (Desktop), the plugin is installed and enabled from an **absolute local directory** in the desktop profile, recorded as a `link:` dependency.
 - The 0.3.0-rc.3 plugin manager's Add plugin dialog accepts a package name, a Git address, a tarball, and an absolute local path; its spec parser (which accepts local `.tgz` paths, tarball URLs and Git URLs) was read while writing this guide.
-- **Installing directly from a Git URL was not exercised for 1.0.0** — the public repository is created together with this release. Registry installation is unavailable because the package is not on npm. For the best-tested route, use Option A's local `.tgz` path or Option B's local directory.
+- **Installing directly from a Git URL was not exercised for 1.0.1.** Registry installation is unavailable because the package is not on npm. For the best-tested route, use Option A's local `.tgz` path or Option B's local directory.
 
 ### Verify and update
 
-- The **Plugins** page should list `dsh-local-models` version 1.0.0, enabled, with the `local-models` row active.
+- The **Plugins** page should list `dsh-local-models` version 1.0.1, enabled, with the `local-models` row active.
 - To update, remove the plugin on the Plugins page and install the new release `.tgz` (or re-add the rebuilt directory). Your models, downloads and runtime live outside the package and survive a reinstall.
 - To uninstall, remove the plugin on the Plugins page. The data directory is **not** deleted automatically — see [Data directory](#data-directory) if you also want to remove weights and runtime.
 
@@ -124,7 +124,7 @@ Use the profile you actually boot (a bare `dsh web` boots `web`). For DSH Deskto
 
 1. Open **Settings** and choose **Local models**. The page shows the detected hardware, the engine status and the data directory.
 2. **Get an inference engine.** If no `llama-server` is found, the banner offers **Install runtime**. It downloads the pinned llama.cpp **b13146** asset for your platform from GitHub Releases, verifies its byte length and SHA-256, extracts it safely under `<dataDir>/runtime/llama-b13146/` and picks it up automatically — no administrator rights and no DSH restart. If your network cannot reach GitHub Releases, install llama.cpp yourself (build b12823 drove the verified load/chat run; b13146 was installed and checked with `--version`), then set `runtime.executable` or `DSH_LLAMA_SERVER` and press **Detect again**.
-3. **Pick a model.** In **Model library** choose **Curated** (offline, pinned), **Hugging Face**, or **ModelScope**. Filter by vendor, open a result, read its license, pick a quantization (the recommended one is marked), then **Download**.
+3. **Pick a model.** In **Model library** choose **Curated** (offline, pinned), **Hugging Face**, or **ModelScope**. Optionally filter by publisher in the compact dropdown (shown when the current results have more than one publisher), open a result, read its license, pick a quantization (the recommended one is marked), then **Download**.
 4. **Wait for the download.** The task moves to the **Installed** tab. One download runs at a time; you can pause, resume, cancel, retry or dismiss tasks. Progress is persisted; after a DSH restart, interrupted tasks come back paused and can be resumed. A download only completes after the expected size, the SHA-256 (when known) and the `GGUF` file header have been verified.
 5. **Load the model.** Press **Start** on the Installed card to preload it, or just select it in the composer — the first request loads it on demand. **Stop** unloads it and frees its VRAM. By default only one local model is kept loaded (`maxLoadedModels`).
 6. **Chat with it.** Pick the model in the composer's model selector or through the `/model` popup. It appears under the provider group named by `providerName` (default `本地模型`; set it to e.g. `Local models` in the config for an English group label).
@@ -150,8 +150,8 @@ A quantization trades model quality for memory and disk use. The page marks one 
 Other rules the plugin applies:
 
 - **Multi-part models** (`…-00001-of-0000N.gguf` and friends) are grouped into one variant; **all shards are downloaded** and count toward the displayed size. The preset points at the first shard.
-- **Auxiliary files** such as `mmproj` projectors and MTP heads are skipped. Vision projectors are not used in 1.0.0.
-- A **quantity of memory** rule of thumb: `file size + KV cache + compute buffers + working overhead`, not just the file size. KV cache grows with the configured `contextWindow` and the model's layers/heads; 1.0.0 downloads use the configured `contextWindow` default of 8192. If loading fails or the machine starts swapping, choose a smaller model/quantization or lower `contextWindow` before downloading.
+- **Auxiliary files** such as `mmproj` projectors and MTP heads are skipped. Vision projectors are not used in 1.0.1.
+- A **quantity of memory** rule of thumb: `file size + KV cache + compute buffers + working overhead`, not just the file size. KV cache grows with the configured `contextWindow` and the model's layers/heads; 1.0.1 downloads use the configured `contextWindow` default of 8192. If loading fails or the machine starts swapping, choose a smaller model/quantization or lower `contextWindow` before downloading.
 - On the verified 8 GB RTX 4060 laptop, Qwen3-1.7B Q4_K_M was the end-to-end test model. Do not assume an 8 B model at Q4 fits in 8 GB VRAM: its file alone is ~5 GB before KV cache and overhead.
 
 ### The bundled curated catalog
@@ -183,9 +183,11 @@ The two sub-1 GB entries at the recommended quantization are Qwen2.5-0.5B-Instru
 | **Direct URL** | Paste an `http(s)` link to a `.gguf` file. | Optional SHA-256; the plugin always checks the `GGUF` header and the received size when the server reports one. No `Authorization` header is ever added to a user-supplied URL. |
 | **Local import** | An absolute path to an existing `.gguf` file. | Registered by reference. The extension, `GGUF` header, size and (for `mmproj`-named files) the role are validated. Nothing is copied or moved. |
 
+The source selector carries a short hint under it: *Curated* is the built-in, verified catalog and works offline; *Hugging Face* and *ModelScope* run live searches over public repositories, where the **publisher** is the author or organisation that uploaded the repository — not necessarily the original model vendor. The **Publisher** dropdown lists only publishers from the current results for the selected source (default option: **All publishers**). A fresh unfiltered search replaces the list instead of accumulating names from earlier queries; switching the source clears both the publisher filter and its choices. With a single publisher and no filter active, the dropdown is hidden. This UI filter uses the existing `vendor` field of the search API.
+
 When a repository is opened, its files are grouped into quantization variants. For live sources the plugin reads the repository tree at a pinned commit and uses the tree's SHA-256 digests when the source provides them; if no digest is available, the variant notes that integrity cannot be checked beyond size and the `GGUF` header.
 
-**Gated or private repositories are not downloadable in 1.0.0.** If a repository requires accepting a license or signing in, the page links to the model page instead. Accept the terms and download the file yourself, then use **Add model → Import a local file**.
+**Gated or private repositories are not downloadable in 1.0.1.** If a repository requires accepting a license or signing in, the page links to the model page instead. Accept the terms and download the file yourself, then use **Add model → Import a local file**.
 
 ### Licenses
 
@@ -239,7 +241,7 @@ The plugin's defaults are shipped in [`cordis.patch.yml`](cordis.patch.yml) as t
 | `runtime.startupTimeoutSeconds` | `120` | Seconds to wait for the router to become healthy and for a model load to finish (10–600). |
 | `runtime.memoryMarginMiB` | `512` | VRAM the router should keep free per device (`--models-memory-margin`; 0–65536). |
 
-`contextWindow`, `maxTokens` and `defaultMode` are applied when a model is downloaded or imported. Existing entries keep the values recorded in `models.json`; changing the config later only affects newly installed models. In 1.0.0 the settings page exposes per-model **mode**; per-model context/max-token editing is done by installing with the desired config values.
+`contextWindow`, `maxTokens` and `defaultMode` are applied when a model is downloaded or imported. Existing entries keep the values recorded in `models.json`; changing the config later only affects newly installed models. In 1.0.1 the settings page exposes per-model **mode**; per-model context/max-token editing is done by installing with the desired config values.
 
 ### Runtime detection order
 
@@ -328,12 +330,12 @@ config:
 - **Compaction on existing conversations.** The automatic policy bridge is skipped on the default DSH Desktop composition (preset-embedded `compaction-basic`); switching an existing large conversation to a small-context local model may fail with `MODEL_SWITCH_COMPACTION_FAILED`. Start a new conversation with the local model, or add manual policies as described in [Compaction compatibility](#compaction-compatibility).
 - **Platform coverage.** Only Windows 11 x64 + NVIDIA RTX 4060 8 GB has been run end-to-end. macOS/Linux runtime installers are unit-tested and a real macOS archive extraction was validated, but no real macOS/Linux end-to-end session exists. One-click runtime install covers only Windows x64, Linux x64 and macOS arm64/x64; other targets need `runtime.executable`. Only the pinned Vulkan/CPU (and macOS Metal-enabled) builds are provided; no CUDA asset is bundled.
 - **Text only.** GGUF text models only: no image/vision/audio input, no training or fine-tuning; `mmproj` projectors are skipped by the catalog and rejected on import. `inputModalities` is `['text']`.
-- **Public repositories only.** Gated or private models cannot be downloaded in 1.0.0; download them yourself and import the file.
+- **Public repositories only.** Gated or private models cannot be downloaded in 1.0.1; download them yourself and import the file.
 - **No per-model context editor.** `contextWindow` / `maxTokens` are fixed at install or import time from the config (imports clamp to the native GGUF context when one is found). Only the conversation mode can be changed per model in the UI.
 - **No model-side thinking.** The generated preset sets `reasoning-budget = 0` for every router model, so reasoning models do not get a thinking budget; reasoning chunks are still parsed if a build emits them.
 - **Tool calling is model-dependent.** Standard mode sends DSH tools, but small models may ignore or misuse them; Light mode never sends tools.
 - **Downloader limits.** One download at a time; resume depends on the source honouring HTTP Range; large models need free disk in `dataDir`; HF direct connectivity was unstable on the tested network while ModelScope worked (curated downloads fall back automatically).
-- **No auto-update / npm release.** 1.0.0 is distributed as a GitHub Release archive and installed locally; update by reinstalling. A pixel-level visual review of the settings page was not performed for this release (logic/copy tests cover it).
+- **No auto-update / npm release.** 1.0.1 is distributed as a GitHub Release archive and installed locally; update by reinstalling. A pixel-level visual review of the settings page was not performed for this release (logic/copy tests cover it).
 - **Runtime pin.** The managed runtime is fixed to llama.cpp b13146; compatibility with future router API changes is not guaranteed. Use `runtime.executable` for a custom build.
 
 ## Data directory
@@ -384,7 +386,7 @@ No. It is an independent community plugin; see [Non-affiliation and license](#no
 No API key is needed for local models. You need a connection to download a model and (if none is present) the llama.cpp runtime; after that, chat runs locally. Catalog search needs a connection only for the Hugging Face / ModelScope sources.
 
 **Does it work with Ollama, LM Studio or node-llama-cpp?**
-No. 1.0.0 drives `llama-server` from llama.cpp only (managed, or one you point it at), and uses its router API. In-process inference and other runtimes are not supported.
+No. 1.0.1 drives `llama-server` from llama.cpp only (managed, or one you point it at), and uses its router API. In-process inference and other runtimes are not supported.
 
 **Which llama-server builds work?**
 Any build that supports `--models-preset` and the `/models/load` + `/models/unload` router endpoints. Build b12823 was used for a real load/chat run; build b13146 was installed and verified with `--version`. An older build without the router API is detected but cannot be used for starting models.
@@ -399,13 +401,13 @@ Everything is under `$DSH_HOME/local-models` (or `dataDir`); imports stay where 
 Direct access to huggingface.co was unstable on the network this release was tested on, while ModelScope worked. Choose **ModelScope** as the source, or set `HF_ENDPOINT` to a compatible mirror and restart DSH. Curated downloads automatically try the other pinned source when the preferred one fails; set `DSH_LOCAL_MODELS_PREFER_SOURCE=modelscope` to prefer ModelScope first.
 
 **Can I use a vision model (mmproj) or images?**
-No. 1.0.0 is text-only: `inputModalities: ['text']`, no image input, and `mmproj` files are skipped by the catalog and rejected by local import. Audio and training are not included either.
+No. 1.0.1 is text-only: `inputModalities: ['text']`, no image input, and `mmproj` files are skipped by the catalog and rejected by local import. Audio and training are not included either.
 
 **Why is a gated model not downloadable?**
-1.0.0 only downloads public repositories. Accept the license and download the file on the model page, then import the `.gguf` with **Add model → Import a local file**.
+1.0.1 only downloads public repositories. Accept the license and download the file on the model page, then import the `.gguf` with **Add model → Import a local file**.
 
 **Can I change the context window of an installed model?**
-The context window is stored when the model is installed (downloads use `config.contextWindow`, default 8192; imports are clamped to the GGUF header's native context when it is found). Change the config before downloading, or edit the recorded value in `models.json` while DSH is stopped. The UI exposes per-model **mode**; a per-model context editor is not part of 1.0.0.
+The context window is stored when the model is installed (downloads use `config.contextWindow`, default 8192; imports are clamped to the GGUF header's native context when it is found). Change the config before downloading, or edit the recorded value in `models.json` while DSH is stopped. The UI exposes per-model **mode**; a per-model context editor is not part of 1.0.1.
 
 **Why can't I select a model I just downloaded?**
 Installed models are announced through DSH's `llm/models-updated` event so the selector refreshes automatically. If the selector looks stale, reopen it or restart DSH. Make sure the bundle is enabled on the Plugins page and the `local-models` row is running.

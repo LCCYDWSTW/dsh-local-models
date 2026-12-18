@@ -261,7 +261,13 @@ export function CatalogView({ t, notify, switchTab, refresh }: CatalogViewProps)
       setHasMore(result.hasMore)
       setNote(result.note ?? null)
       setStatus('ready')
-      setVendors(previous => ({ ...previous, [source]: mergeVendors(previous[source], result.items) }))
+      // A fresh, unfiltered search replaces the publisher list so names from
+      // older queries do not pile up. A publisher-filtered search keeps the
+      // choices that produced the filter so the select stays usable.
+      setVendors(previous => ({
+        ...previous,
+        [source]: vendor === null ? mergeVendors([], result.items) : mergeVendors(previous[source], result.items),
+      }))
     }).catch((failure: unknown) => {
       if (isAbortError(failure) || seq !== searchSeq.current) return
       setError(failure)
@@ -295,6 +301,7 @@ export function CatalogView({ t, notify, switchTab, refresh }: CatalogViewProps)
     if (next === source) return
     setSource(next)
     setVendor(null)
+    setVendors(previous => ({ ...previous, [next]: [] }))
   }, [source])
 
   const loadMore = useCallback(() => {
@@ -318,7 +325,9 @@ export function CatalogView({ t, notify, switchTab, refresh }: CatalogViewProps)
       setPage(result.page > 0 ? result.page : nextPage)
       setHasMore(result.hasMore)
       if (result.note !== undefined) setNote(result.note)
-      setVendors(previous => ({ ...previous, [source]: mergeVendors(previous[source], result.items) }))
+      if (vendor === null) {
+        setVendors(previous => ({ ...previous, [source]: mergeVendors(previous[source], result.items) }))
+      }
     }).catch((failure: unknown) => {
       if (isAbortError(failure) || !mounted.current || seq !== searchSeq.current) return
       notify('error', t('feedback.actionFailed', { message: errorMessage(t, failure) }))
@@ -399,7 +408,11 @@ export function CatalogView({ t, notify, switchTab, refresh }: CatalogViewProps)
     }
   }, [detail, detailBusyKey, notify, refresh, switchTab, t])
 
-  const sourceVendors = vendors[source]
+  const storedVendors = vendors[source]
+  const sourceVendors = vendor !== null && !storedVendors.includes(vendor)
+    ? [vendor, ...storedVendors]
+    : storedVendors
+  const showVendorFilter = vendor !== null || sourceVendors.length > 1
 
   if (detailFor !== null) {
     return (
@@ -539,31 +552,27 @@ export function CatalogView({ t, notify, switchTab, refresh }: CatalogViewProps)
             ))}
           </div>
         </div>
-        {sourceVendors.length > 0
+        <p className="lm-filterHint">
+          {source === 'curated'
+            ? t('catalog.source.hint.curated')
+            : t('catalog.source.hint.live')}
+        </p>
+        {showVendorFilter
           ? (
-            <div className="lm-filterRow">
-              <span className="lm-filterLabel">{t('catalog.vendor.label')}</span>
-              <div className="lm-chips" role="group" aria-label={t('catalog.vendor.label')}>
-                <button
-                  type="button"
-                  className="lm-chipBtn"
-                  aria-pressed={vendor === null}
-                  onClick={() => setVendor(null)}
-                >
-                  {t('catalog.vendor.all')}
-                </button>
+            <div className="lm-filterRow lm-vendorRow">
+              <label className="lm-filterLabel" htmlFor="lm-vendor-filter">{t('catalog.vendor.label')}</label>
+              <select
+                id="lm-vendor-filter"
+                className="lm-select lm-vendorSelect"
+                aria-label={t('catalog.vendor.label')}
+                value={vendor ?? ''}
+                onChange={event => setVendor(event.target.value === '' ? null : event.target.value)}
+              >
+                <option value="">{t('catalog.vendor.all')}</option>
                 {sourceVendors.map(option => (
-                  <button
-                    key={option}
-                    type="button"
-                    className="lm-chipBtn"
-                    aria-pressed={vendor === option}
-                    onClick={() => setVendor(vendor === option ? null : option)}
-                  >
-                    {option}
-                  </button>
+                  <option key={option} value={option}>{option}</option>
                 ))}
-              </div>
+              </select>
             </div>
           )
           : null}

@@ -7,7 +7,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for the idea! Please describe the problem first and search existing issues for duplicates. Note the 1.0.0 scope: text-only GGUF models through llama.cpp `llama-server`; image/vision input, audio, training and third-party runtimes are not supported. See the README's known limitations.
+    Thanks for the idea! Please describe the problem first and search existing issues for duplicates. Note the 1.0.1 scope: text-only GGUF models through llama.cpp `llama-server`; image/vision input, audio, training and third-party runtimes are not supported. See the README's known limitations.
   - type: textarea
     id: problem
     attributes:
@@ -53,4 +53,4 @@ body:
       options:
         - label: I searched existing issues and the README for this request.
           required: true
-        - label: This request is not about image/audio input, training, or an Ollama/LM Studio runtime (out of scope for 1.0.0).
+      - label: This request is not about image/audio input, training, or an Ollama/LM Studio runtime (out of scope for 1.0.1).

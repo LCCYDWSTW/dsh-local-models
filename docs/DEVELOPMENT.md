@@ -91,13 +91,13 @@ npm run typecheck
 | `tests/runtime-installer.test.ts` | Offline installer tests with tiny synthetic zip/tar.gz archives: manifest pinning and ordering, install/reuse, concurrent installs, progress, fallbacks, checksum/size rejection, archive traversal/symlink rejection, host allow-list, cancellation, platform support. |
 | `tests/runtime.test.ts` | Real `llama-server` integration: load → chat → unload, concurrency, cancel, failure diagnosis, dispose. **Skipped** when no test GGUF is found (or no runtime can be detected). |
 | `tests/compaction.test.ts` | Compaction policy maths, merge preservation, sync behaviour with a config editor stub, best-effort failure handling, and that preset-embedded rows without a live fiber are left untouched (8 tests). |
-| `tests/client.test.mjs` | Client pure helpers, dictionary completeness, key copy and bundle-related checks (plain Node test). |
+| `tests/client.test.mjs` | Client pure helpers, dictionary completeness, key copy, publisher dropdown/source-hint wiring and bundle-related checks (plain Node test; 1.0.1 adds a test for the compact publisher select and its reset rules). |
 
 ### Runtime integration test
 
 `tests/runtime.test.ts` reads a GGUF path from `DSH_LOCAL_MODELS_TEST_GGUF`, falling back to `DSH_TEST_GGUF`. There is no hard-coded machine path: when neither variable points at an existing file larger than 1 MiB, the test is skipped with a message (it does not fail). A usable `llama-server` must be detectable (or configured via the runtime environment) for the test to pass. The test creates its own temporary data directory, so it never touches your real `local-models` data. A real run takes roughly 40–60 seconds.
 
-The release machine's full run used this variable: **121 tests passed** (including the real load → chat → unload cycle). CI leaves the variable unset, so the integration test is skipped there and the suite stays offline.
+The release machine's full run used this variable: **122/122 tests passed** (including the real load → chat → unload cycle). CI leaves the variable unset, so the integration test is skipped there: the suite reports **121 passed + 1 skipped** and stays offline.
 
 ```powershell
 $env:DSH_LOCAL_MODELS_TEST_GGUF = 'D:\models\Qwen3-1.7B-Q4_K_M.gguf'
@@ -200,9 +200,9 @@ The release is driven by a version tag. There is **no npm publish step and no np
 2. Run locally: `npm ci`, `npm test`, `npm run verify`.
 3. Commit the release, then create and push a tag matching the package version with a leading `v`:
    ```bash
-   git tag v1.0.0
+   git tag v1.0.1
    git push origin main
-   git push origin v1.0.0
+   git push origin v1.0.1
    ```
 4. The workflow (permissions `contents: write`) checks that the tag equals `package.json`'s version (fails before building on a mismatch), runs `npm ci`, `npm run build`, `npm test`, `npm run verify`, runs `npm pack`, writes `SHA256SUMS.txt`, and attaches both files to the GitHub Release for that tag. The built-in `GITHUB_TOKEN` is used through `GH_TOKEN`; no repository secrets are required.
 5. Re-running the workflow for the same tag uploads the assets again (the workflow creates the release if missing and uploads with `--clobber` otherwise).

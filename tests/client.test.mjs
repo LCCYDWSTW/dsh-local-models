@@ -396,6 +396,29 @@ test('polling, search debounce and accessibility hooks are wired in the page sou
   assert.ok(page.includes('localStorage'))
 })
 
+test('catalog publisher filter is a compact select and the source hint explains online publishers', () => {
+  const catalog = readFileSync(path.join(CLIENT_DIR, 'CatalogView.tsx'), 'utf8')
+  assert.ok(catalog.includes('className="lm-select lm-vendorSelect"'))
+  assert.ok(catalog.includes('<select'))
+  assert.ok(catalog.includes('htmlFor="lm-vendor-filter"'))
+  assert.equal(catalog.includes('lm-chipBtn'), false, 'the accumulated vendor chip wall must stay removed')
+  assert.equal(catalog.includes('className="lm-chips"'), false, 'the accumulated vendor chip wall must stay removed')
+  assert.ok(catalog.includes("t('catalog.source.hint.curated')"))
+  assert.ok(catalog.includes("t('catalog.source.hint.live')"))
+  // Fresh unfiltered searches replace the publisher list; switching source
+  // clears the old choices so unrelated authors do not pile up.
+  assert.ok(catalog.includes('vendor === null ? mergeVendors([], result.items) : mergeVendors(previous[source], result.items)'))
+  assert.ok(catalog.includes('setVendors(previous => ({ ...previous, [next]: [] }))'))
+  assert.equal(zh['catalog.vendor.label'], '发布者')
+  assert.equal(en['catalog.vendor.label'], 'Publisher')
+  assert.equal(zh['catalog.vendor.all'], '全部发布者')
+  assert.equal(en['catalog.vendor.all'], 'All publishers')
+  assert.ok(zh['catalog.source.hint.live'].includes('不一定是模型原厂'))
+  assert.ok(en['catalog.source.hint.live'].includes('not necessarily the original model vendor'))
+  assert.ok(STYLES.includes('.lm-select.lm-vendorSelect'))
+  assert.equal(STYLES.includes('.lm-chipBtn'), false, 'chip styles are dead once the compact select is used')
+})
+
 // ── Built bundle smoke test (only when `lib/client.js` exists) ────────────
 
 const bundlePath = path.join(ROOT, 'lib', 'client.js')

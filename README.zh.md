@@ -21,7 +21,7 @@
 
 - **设置页**——「模型库 / 已安装 / 添加模型」三个标签页，实时显示引擎和硬件状态、下载任务进度，支持中英文界面，并适配浅色/深色主题。
 - **内置精选目录**——8 个锁定 GGUF 模型，覆盖 Qwen、DeepSeek、Llama、Gemma、Mistral、Phi 与 gpt-oss；其中 2 个在推荐量化下小于 1 GB。每个精选文件都锁定到具体提交、字节大小与 SHA-256；每个精选条目同时锁定 Hugging Face 与 ModelScope 两个来源（两边文件集合、大小与哈希必须一致），主来源失败时会自动切换备用来源。
-- **在线搜索**——搜索 Hugging Face / ModelScope 公开仓库，查看仓库中的 GGUF 文件，按量化分组（包括多分片），下载前即可查看许可证信息。
+- **在线搜索**——搜索 Hugging Face / ModelScope 公开仓库，查看仓库中的 GGUF 文件，按量化分组（包括多分片），用紧凑的「发布者」下拉筛选当前结果，下载前即可查看许可证信息。来源选择器下方附有简短说明：**精选**是内置、已校验、可离线浏览的目录；在线结果是公开仓库，其发布者是上传仓库的作者或组织，不一定是模型原厂。
 - **安全、可续传的下载**——单队列，重启后仍保留任务；HTTP `Range` 断点续传（校验 `206`，若源站返回 `200` 则只重新下载该文件）；暂停/继续/取消/重试/移除；完成后校验大小、SHA-256 与 `GGUF` 文件头；手动跟随重定向并只对同源请求携带鉴权；另支持可选 SHA-256 的直链下载。
 - **托管 llama.cpp 运行时**——一键安装锁定的官方 llama.cpp **b13146**（Windows x64、Linux x64、macOS arm64/x64）：资源地址、字节大小与 SHA-256 均来自固定清单，校验通过后才解压；zip/tar.gz 安全解压，暂存目录原子替换，无需管理员权限。也可以使用已有的 `llama-server`（自动探测或手动配置）；b12823 用于实际加载/对话验证，b13146 已真实安装并通过 `--version` 验证。
 - **Router 生命周期**——单个惰性启动的 `llama-server` router 为全部已安装模型服务；支持启动/关闭模型、模型变更后重载预设、首次对话按需加载、轮询状态，以及确定性地归还显存（连同完整子进程树一起回收）。
@@ -37,12 +37,12 @@
 - **Node.js ≥ 22.19** 为包声明的运行要求；CI 与已验证的构建使用 **Node 24**。
 - 受运行时安装器支持的 64 位平台（见下表），或自行准备兼容的 `llama-server`。
 - 通过命令行安装插件时需要 **pnpm**（DSH Desktop / Web 的「插件」页使用 DSH 自带的包管理器）。
-- 仅支持 **GGUF 文字模型**。1.0.0 不包含视觉/图片输入、语音、训练或微调；不使用 `mmproj` 投影文件或 `--mmproj` 参数。
+- 仅支持 **GGUF 文字模型**。1.0.1 不包含视觉/图片输入、语音、训练或微调；不使用 `mmproj` 投影文件或 `--mmproj` 参数。
 
 **已在真实应用中验证**
 
 - **Windows 11 x64 + NVIDIA GeForce RTX 4060 Laptop GPU（8 GB 显存）**、DSH Desktop 0.3.0-rc.3，通过真实插件 API 验证：插件从本机绝对目录安装并启用；「本地模型」设置分区成功实时注册；精选目录完整显示 8 个条目；真实 ModelScope 搜索成功；本机 Qwen3-1.7B GGUF 按路径导入，并在托管的 `llama-server` router（b12823）上完成启动 → 对话 → 关闭；精选 Qwen2.5-0.5B-Instruct（491 MB）经 ModelScope 回退下载成功，并通过大小、SHA-256 与 GGUF 校验；暂停/继续与模式切换可用；删除外部导入后原文件保留，重新导入成功。锁定的 b13146 运行时安装成功并通过 `--version` 校验，但未用它跑对话。**b12823**（`$DSH_HOME/tools/llama-b12823`）用于实际加载/对话，**b13146**（`<dataDir>/runtime/llama-b13146`）已安装并通过 `--version` 验证。
-- 自动化测试默认离线运行，使用本机回环 mock 服务器（另有一个需要真实 GGUF 与 `llama-server` 的可选集成测试）。在该 Windows 机器上，设置 `DSH_LOCAL_MODELS_TEST_GGUF` 指向测试 GGUF 后，完整的 `npm test` 共 121 项全部通过，其中包括真实的加载 → 对话 → 卸载闭环；未设置该变量时集成测试会跳过。
+- 自动化测试默认离线运行，使用本机回环 mock 服务器（另有一个需要真实 GGUF 与 `llama-server` 的可选集成测试）。在该 Windows 机器上，设置 `DSH_LOCAL_MODELS_TEST_GGUF` 指向测试 GGUF 后，完整的 `npm test` 共 **122/122 项**全部通过，其中包括真实的加载 → 对话 → 卸载闭环；未设置该变量时集成测试会跳过，因此没有测试 GGUF 的 CI 为 **121 项通过 + 1 项跳过**。
 - 设置页 UI 有客户端逻辑与文案测试覆盖；本版本不声称做过逐屏、逐像素的视觉验收。
 
 **未做端到端验证的部分**
@@ -67,19 +67,19 @@
 
 ## 安装
 
-> **1.0.0 通过 GitHub Release 分发，不在 npm 上。** 发布工作流会把插件打包并作为 GitHub Release 附件上传，不需要 npm token。当前无法仅凭包名从 npm 源安装。
+> **1.0.1 通过 GitHub Release 分发，不在 npm 上。** 发布工作流会把插件打包并作为 GitHub Release 附件上传，不需要 npm token。当前无法仅凭包名从 npm 源安装。
 
 安装入口就是 DSH 自己的 **插件** 页面（DSH 0.3.0-rc.3：侧边栏 → **插件** → **添加插件**；英文界面：**Plugins** → **Add plugin**）。对话框会先读取你填入的包说明，再用 pnpm 安装，因此插件会成为 DSH profile 的依赖，而不是手工拷贝进去的文件夹。
 
 ### 方式 A——GitHub Release 归档包（推荐）
 
 1. 打开 [Releases](https://github.com/LCCYDWSTW/dsh-local-models/releases) 页面，下载本次发布的附件：
-   - `dsh-local-models-1.0.0.tgz`——由 `npm pack` 生成的安装包（已包含构建好的 Host 与浏览器端文件）；
+   - `dsh-local-models-1.0.1.tgz`——由 `npm pack` 生成的安装包（已包含构建好的 Host 与浏览器端文件）；
    - `SHA256SUMS.txt`——归档包的 SHA-256 校验值。
-   可选校验：Linux/macOS 运行 `sha256sum -c SHA256SUMS.txt`；PowerShell 运行 `Get-FileHash .\dsh-local-models-1.0.0.tgz -Algorithm SHA256` 后核对。
+   可选校验：Linux/macOS 运行 `sha256sum -c SHA256SUMS.txt`；PowerShell 运行 `Get-FileHash .\dsh-local-models-1.0.1.tgz -Algorithm SHA256` 后核对。
    安装请使用 Release `.tgz`。GitHub 自动生成的「Source code」压缩包只是仓库快照，并不是 CI 为本次发布构建并验证的产物。
 2. 在 DSH 中打开侧边栏的 **插件** 页面，点击 **添加插件**。
-3. 在「包名或地址」中填入下载文件的**绝对路径**，例如 `C:\Users\you\Downloads\dsh-local-models-1.0.0.tgz` 或 `/home/you/Downloads/dsh-local-models-1.0.0.tgz`，然后点击 **安装**。
+3. 在「包名或地址」中填入下载文件的**绝对路径**，例如 `C:\Users\you\Downloads\dsh-local-models-1.0.1.tgz` 或 `/home/you/Downloads/dsh-local-models-1.0.1.tgz`，然后点击 **安装**。
 4. DSH 会检查并安装插件（连同唯一运行时依赖 `fflate`），完成后提供 **立即启用**。启用该 bundle；只有对话框提示时才需要重启 DSH。
 5. 打开 **设置 → 本地模型**，确认页面已出现。
 
@@ -101,7 +101,7 @@ npm run build
 0.3.0-rc.3 的 CLI 会把 profile 名之后的参数原样交给 pnpm：
 
 ```powershell
-dsh plugin --profile web add "C:\Users\you\Downloads\dsh-local-models-1.0.0.tgz"
+dsh plugin --profile web add "C:\Users\you\Downloads\dsh-local-models-1.0.1.tgz"
 # 或已构建的源码目录：
 dsh plugin --profile web add "C:\dev\dsh-local-models"
 ```
@@ -112,11 +112,11 @@ dsh plugin --profile web add "C:\dev\dsh-local-models"
 
 - 在 DSH 0.3.0-rc.3（Desktop）中，插件以 **本机绝对目录** 的方式安装并启用在 desktop profile 中，记录为 `link:` 依赖。
 - 0.3.0-rc.3 插件管理器的「添加插件」对话框接受包名、Git 地址、tarball 与绝对本地路径；其 spec 解析器（接受本地 `.tgz` 路径、tarball URL 和 Git URL）在编写本指南时已核对。
-- **直接从 Git URL 安装没有在 1.0.0 上实际验证过**——公开仓库与本次发布一同创建。由于 1.0.0 不在 npm 上，也无法通过 npm 源安装。为了使用最稳妥的路径，请用方式 A 的本地 `.tgz` 路径或方式 B 的本地目录。
+- **直接从 Git URL 安装没有在 1.0.1 上实际验证过。** 由于 1.0.1 不在 npm 上，也无法通过 npm 源安装。为了使用最稳妥的路径，请用方式 A 的本地 `.tgz` 路径或方式 B 的本地目录。
 
 ### 验证与更新
 
-- 「插件」页面应显示 `dsh-local-models` 1.0.0 已启用，`local-models` 行正在运行。
+- 「插件」页面应显示 `dsh-local-models` 1.0.1 已启用，`local-models` 行正在运行。
 - 更新方式：在「插件」页面卸载后，安装新版本的 Release `.tgz`（或重新添加构建后的目录）。模型、下载任务与运行时都在插件包之外，重装不会丢失。
 - 卸载方式：在「插件」页面移除插件即可。数据目录**不会**自动删除——如果要连权重与运行时一起清理，请参考[数据目录](#数据目录)。
 
@@ -124,7 +124,7 @@ dsh plugin --profile web add "C:\dev\dsh-local-models"
 
 1. 打开 **设置 → 本地模型**。页面顶部会显示检测到的硬件、引擎状态与数据目录。
 2. **准备推理引擎。** 如果没有找到 `llama-server`，页面横幅会提供 **安装运行时**：它会从 GitHub Releases 下载适用于当前平台的锁定 llama.cpp **b13146** 资源，校验字节大小与 SHA-256 后安全解压到 `<dataDir>/runtime/llama-b13146/`，随后自动识别——不需要管理员权限，也不需要重启 DSH。如果当前网络无法访问 GitHub Releases，可以自行安装 llama.cpp（b12823 用于实际加载/对话验证；b13146 已安装并通过 `--version` 验证），再设置 `runtime.executable` 或 `DSH_LLAMA_SERVER`，然后点击 **重新检测**。
-3. **选择模型。** 在 **模型库** 中选择 **精选**（离线、锁定）、**Hugging Face** 或 **ModelScope**；按厂商筛选，打开结果查看许可证，选择量化版本（推荐项会标注），然后点击 **下载**。
+3. **选择模型。** 在 **模型库** 中选择 **精选**（离线、锁定）、**Hugging Face** 或 **ModelScope**；按发布者筛选（结果中有多个发布者时出现紧凑的下拉框），打开结果查看许可证，选择量化版本（推荐项会标注），然后点击 **下载**。
 4. **等待下载完成。** 任务会出现在 **已安装** 标签页。下载同时只进行一个；可以暂停、继续、取消、重试或移除。任务状态会持久化；DSH 重启后，被中断的任务会恢复为「已暂停」，可继续下载。只有大小、SHA-256（已知时）与 `GGUF` 文件头全部校验通过，任务才会完成。
 5. **加载模型。** 在「已安装」卡片上点击 **启动** 可预加载；也可以直接去模型选择器里选中它——首次请求会按需加载。点击 **关闭** 会卸载模型并释放显存。默认同时只保留一个已加载模型（`maxLoadedModels`）。
 6. **开始对话。** 在输入框下方的模型选择器或 `/model` 菜单中选择该模型。它位于 `providerName` 指定的分组下（默认「本地模型」；想要英文分组名可在配置中改成 `Local models` 等）。
@@ -150,8 +150,8 @@ dsh plugin --profile web add "C:\dev\dsh-local-models"
 插件还会应用这些规则：
 
 - **多分片模型**（`…-00001-of-0000N.gguf` 等）会合并成一个变体；**所有分片都会下载**并计入显示的大小，预设指向第一个分片。
-- **辅助文件**（例如 `mmproj` 投影文件、MTP 头）会被跳过；1.0.0 不使用视觉投影文件。
-- **显存/内存的经验估算**是 `文件大小 + KV 缓存 + 计算缓冲区 + 运行开销`，而不只是文件大小。KV 缓存随 `contextWindow` 与模型的层数/注意力头数增长；1.0.0 的下载模型使用配置里的 `contextWindow`（默认 8192）。如果加载失败或机器开始换页，请换更小的模型/量化版本，或在下载前调低 `contextWindow`。
+- **辅助文件**（例如 `mmproj` 投影文件、MTP 头）会被跳过；1.0.1 不使用视觉投影文件。
+- **显存/内存的经验估算**是 `文件大小 + KV 缓存 + 计算缓冲区 + 运行开销`，而不只是文件大小。KV 缓存随 `contextWindow` 与模型的层数/注意力头数增长；1.0.1 的下载模型使用配置里的 `contextWindow`（默认 8192）。如果加载失败或机器开始换页，请换更小的模型/量化版本，或在下载前调低 `contextWindow`。
 - 在已验证的 8 GB 显存 RTX 4060 Laptop 上，端到端测试模型是 Qwen3-1.7B Q4_K_M。不要假设 8B 模型的 Q4 版本一定能放进 8 GB 显存：单文件就约 5 GB，还没算 KV 缓存与运行开销。
 
 ### 内置精选目录
@@ -183,9 +183,11 @@ dsh plugin --profile web add "C:\dev\dsh-local-models"
 | **直接链接** | 粘贴 `.gguf` 文件的 `http(s)` 直链。 | 可选 SHA-256；插件始终校验 `GGUF` 文件头，并在服务器给出长度时核对接收到的字节数。绝不会给用户提供的 URL 加 `Authorization`。 |
 | **本机导入** | 已有 `.gguf` 文件的绝对路径。 | 只登记路径。会校验扩展名、`GGUF` 文件头、大小，并拒绝 `mmproj` 命名的文件；不会复制或移动。 |
 
+来源选择器下方附有简短说明：**精选**是内置、已校验、可离线浏览的目录；**Hugging Face** / **ModelScope** 实时搜索公开仓库，这里的**发布者**是上传仓库的作者或组织，不一定是模型原厂。「**发布者**」下拉只列出当前来源、当前结果中的发布者（默认选项为「**全部发布者**」）。未筛选的新搜索会替换旧列表，而不是把旧查询里的名字不断累积；切换来源会同时清空发布者筛选和候选列表。只有一个发布者且未启用筛选时，下拉框会隐藏。该界面筛选项使用的仍是搜索 API 里已有的 `vendor` 字段。
+
 打开仓库时，文件会按量化版本分组。对于在线来源，插件在锁定的提交上读取仓库文件树，并采用源站提供的 SHA-256；如果源站没有提供摘要，该变体会注明除大小与 `GGUF` 文件头外无法校验完整性。
 
-**1.0.0 不支持下载受限（gated）或私有仓库。** 如果仓库要求先接受许可或登录，页面会给出模型页面链接。请自行接受条款并下载文件，然后用 **添加模型 → 导入本机文件** 登记。
+**1.0.1 不支持下载受限（gated）或私有仓库。** 如果仓库要求先接受许可或登录，页面会给出模型页面链接。请自行接受条款并下载文件，然后用 **添加模型 → 导入本机文件** 登记。
 
 ### 许可
 
@@ -239,7 +241,7 @@ dsh plugin --profile web add "C:\dev\dsh-local-models"
 | `runtime.startupTimeoutSeconds` | `120` | 等待 router 健康以及等待模型加载完成的秒数（10–600）。 |
 | `runtime.memoryMarginMiB` | `512` | router 每个设备应保留的空闲显存（`--models-memory-margin`，0–65536）。 |
 
-`contextWindow`、`maxTokens` 与 `defaultMode` 在下载或导入模型时生效。已有条目保留 `models.json` 中记录的值；之后修改配置只影响新安装的模型。1.0.0 的设置页只提供逐模型的**模式**切换；如需不同的上下文/回复上限，请在下载前把配置设为目标值。
+`contextWindow`、`maxTokens` 与 `defaultMode` 在下载或导入模型时生效。已有条目保留 `models.json` 中记录的值；之后修改配置只影响新安装的模型。1.0.1 的设置页只提供逐模型的**模式**切换；如需不同的上下文/回复上限，请在下载前把配置设为目标值。
 
 ### 运行时探测顺序
 
@@ -328,12 +330,12 @@ config:
 - **已有会话上的压缩。** 默认 DSH Desktop 组合（preset 内嵌 `compaction-basic`）会跳过自动策略桥；把已有的大对话切换到小上下文本地模型可能报 `MODEL_SWITCH_COMPACTION_FAILED`。请用本地模型新开会话，或按[压缩兼容](#压缩兼容)中的说明手动添加策略。
 - **平台覆盖。** 只有 Windows 11 x64 + NVIDIA RTX 4060 8 GB 做过端到端验证。macOS/Linux 的运行时安装器有单元测试，并验证过真实 macOS 归档解压，但没有对应系统的真实端到端会话。一键安装只覆盖 Windows x64、Linux x64 与 macOS arm64/x64；其他目标需要 `runtime.executable`。只提供锁定的 Vulkan/CPU（以及 macOS 启用 Metal）构建，不包含 CUDA 资源。
 - **仅文字。** 只支持 GGUF 文字模型：不支持图片/视觉/语音输入，不支持训练或微调；模型库会跳过 `mmproj` 投影文件，本地导入也会拒绝它。`inputModalities` 为 `['text']`。
-- **仅公开仓库。** 1.0.0 无法下载受限（gated）或私有模型；请自行下载后导入文件。
+- **仅公开仓库。** 1.0.1 无法下载受限（gated）或私有模型；请自行下载后导入文件。
 - **没有逐模型的上下文编辑器。** `contextWindow` / `maxTokens` 在安装或导入时按配置固定（导入时若读取到原生 GGUF 上下文会取较小值）。UI 中每个模型只能切换对话模式。
 - **不启用模型侧思考。** 生成的预设为每个 router 模型设置 `reasoning-budget = 0`，推理模型不会获得思考预算；如果某个构建仍然输出 reasoning 块，适配器仍会解析。
 - **工具调用取决于模型。** 标准模式会发送 DSH 工具，但小模型可能忽略或误用；轻聊模式从不发送工具。
 - **下载器限制。** 同时只下载一个任务；断点续传取决于源站是否支持 HTTP Range；大模型需要 `dataDir` 有足够空间；测试网络下 HF 直连不稳定而 ModelScope 可用（精选下载会自动回退）。
-- **无自动更新 / 未发布到 npm。** 1.0.0 以 GitHub Release 归档包分发、本地安装；更新需重新安装。本版本未对设置页做逐像素的视觉验收（逻辑与文案测试覆盖）。
+- **无自动更新 / 未发布到 npm。** 1.0.1 以 GitHub Release 归档包分发、本地安装；更新需重新安装。本版本未对设置页做逐像素的视觉验收（逻辑与文案测试覆盖）。
 - **运行时锁定版本。** 托管运行时固定为 llama.cpp b13146，不保证兼容未来的 router API 变更；自定义构建请使用 `runtime.executable`。
 
 ## 数据目录
@@ -384,7 +386,7 @@ npm run verify    # 包与发布前自检
 本地模型不需要 API Key。下载模型和（如果本机没有）llama.cpp 运行时需要联网；之后对话完全在本机进行。只有使用 Hugging Face / ModelScope 在线来源搜索时才需要网络。
 
 **支持 Ollama、LM Studio 或 node-llama-cpp 吗？**
-不支持。1.0.0 只驱动 llama.cpp 的 `llama-server`（由插件安装，或你自行指定），并使用它的 router API。不支持进程内推理或其他运行时。
+不支持。1.0.1 只驱动 llama.cpp 的 `llama-server`（由插件安装，或你自行指定），并使用它的 router API。不支持进程内推理或其他运行时。
 
 **哪些 llama-server 构建可用？**
 任何支持 `--models-preset` 以及 `/models/load`、`/models/unload` router 端点的构建。b12823 已用于真实加载/对话；b13146 已安装并通过 `--version` 验证。缺少 router API 的旧版本可能被探测到，但无法用于启动模型。
@@ -399,13 +401,13 @@ DSH 的 `compaction-basic` 默认保留 65536 token 的 headroom，小上下文�
 本次发布测试的网络下直连 huggingface.co 不稳定，而 ModelScope 可用。请把来源切换为 **ModelScope**，或设置 `HF_ENDPOINT` 指向兼容镜像后重启 DSH。精选模型在主来源失败时会自动尝试另一个锁定来源；设置 `DSH_LOCAL_MODELS_PREFER_SOURCE=modelscope` 可让 ModelScope 优先。
 
 **可以使用视觉模型（mmproj）或图片输入吗？**
-不可以。1.0.0 只支持文字：`inputModalities: ['text']`，不支持图片输入；模型库会跳过 `mmproj` 文件，本地导入也会拒绝 `mmproj` 文件。语音与训练同样不包含在内。
+不可以。1.0.1 只支持文字：`inputModalities: ['text']`，不支持图片输入；模型库会跳过 `mmproj` 文件，本地导入也会拒绝 `mmproj` 文件。语音与训练同样不包含在内。
 
 **为什么受限（gated）模型不能下载？**
-1.0.0 只支持下载公开仓库。请在模型页面接受许可并自行下载文件，再用 **添加模型 → 导入本机文件** 导入 `.gguf`。
+1.0.1 只支持下载公开仓库。请在模型页面接受许可并自行下载文件，再用 **添加模型 → 导入本机文件** 导入 `.gguf`。
 
 **可以修改已安装模型的上下文窗口吗？**
-上下文窗口在安装模型时写入（下载使用 `config.contextWindow`，默认 8192；导入时若读取到 GGUF 头中的原生上下文，则取较小值）。请在下载前修改配置，或在 DSH 停止时直接修改 `models.json` 中记录的值。UI 提供逐模型的**模式**切换；1.0.0 没有逐模型的上下文编辑器。
+上下文窗口在安装模型时写入（下载使用 `config.contextWindow`，默认 8192；导入时若读取到 GGUF 头中的原生上下文，则取较小值）。请在下载前修改配置，或在 DSH 停止时直接修改 `models.json` 中记录的值。UI 提供逐模型的**模式**切换；1.0.1 没有逐模型的上下文编辑器。
 
 **刚下载的模型为什么在模型选择器里看不到？**
 已安装模型会通过 DSH 的 `llm/models-updated` 事件通知刷新，选择器应自动更新。如果看起来没有刷新，请重新打开选择器或重启 DSH。同时确认「插件」页面中该 bundle 已启用、`local-models` 行正在运行。

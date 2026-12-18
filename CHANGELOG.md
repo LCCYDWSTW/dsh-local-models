@@ -3,6 +3,48 @@
 All notable changes to `dsh-local-models` are documented here. Versions follow
 [Semantic Versioning](https://semver.org/); the release tag is `v<version>`.
 
+## 1.0.1 — 2026-12-18
+
+Model library filter and source-clarity update. Installation, the managed
+runtime and compaction compatibility are unchanged from 1.0.0.
+
+### Changed
+
+- **Publisher dropdown replaces the vendor chip wall.** The Model library
+  filter is now a compact **Publisher** select (中文「发布者」) with an
+  **All publishers** /「全部发布者」 default instead of a row of vendor chips.
+  It lists only publishers from the current results for the selected source:
+  a fresh unfiltered search replaces the old list with the new results'
+  publishers (names no longer accumulate across queries), a publisher-filtered
+  search keeps the current choices usable, and switching the source clears
+  both the publisher filter and its choices. The dropdown appears when the
+  current results have more than one publisher or a publisher filter is
+  active.
+- **Source explanation.** A short hint under the source selector now states
+  that *Curated* is the built-in, verified, offline-browsable catalog, while
+  *Hugging Face* / *ModelScope* are live searches of public repositories
+  whose publisher is the author or organisation that uploaded the repository
+  — not necessarily the original model vendor.
+
+### Added
+
+- A client test covering the compact publisher select (not the old chip
+  markup), the `发布者` / `Publisher` and `全部发布者` / `All publishers`
+  labels, the source hint copy, and the list reset rules.
+
+### Tests
+
+- With `DSH_LOCAL_MODELS_TEST_GGUF` set, the full `npm test` run passes
+  **122/122** tests (one more client test than 1.0.0). Without a test GGUF the
+  runtime integration test is skipped: CI reports **121 passed + 1 skipped**.
+
+### Unchanged
+
+- Installation from a GitHub Release `.tgz` or local directory, environment
+  variables, the `local-models` provider route, llama-server behaviour (build
+  b12823 verified for load/chat; build b13146 installed and `--version`
+  verified), and the conditional `compaction-basic` compatibility bridge.
+
 ## 1.0.0 — 2026-12-18
 
 First public release. Targets DeepSeek Harness 0.3.0-rc.3 on Node.js 22.19+

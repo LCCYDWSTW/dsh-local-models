@@ -78,7 +78,7 @@ The client is bundled by `tsdown` into `lib/client.js` in DSH's `window.__Module
 | --- | --- |
 | `src/client/index.tsx` | Entry: `inject = ['slots', 'locale']`; registers the `local-models` dictionary namespace, the `settings.section` entry (`id: 'local-models'`, `order: 15`, label from locale, `locale: NS`) and the matching `settings.section.icon` entry. |
 | `src/client/LocalModelsPage.tsx` | Page shell: header (title, hardware, engine chip), engine install/detect banner, tab switcher, global feedback, state polling (~1.2 s, pauses when hidden/unmounted, AbortController), and the three views. |
-| `src/client/CatalogView.tsx` | Search with debounce/cancellation, source switch (Curated / Hugging Face / ModelScope), vendor chips, result cards, model detail with quantization list and license/gated hints, "load more". |
+| `src/client/CatalogView.tsx` | Search with debounce/cancellation, source switch (Curated / Hugging Face / ModelScope) and a source hint, a **compact publisher dropdown** backed by the `vendor` search field (only publishers from the current source's results; a fresh unfiltered search replaces the list, switching source clears the filter and its choices), result cards, model detail with quantization list and license/gated hints, "load more". |
 | `src/client/InstalledView.tsx` | Download task cards (progress, speed, ETA, pause/resume/cancel/retry/dismiss) and installed-model cards (status, context, mode switch, start/stop/delete with inline confirmation, errors). |
 | `src/client/AddView.tsx` | Three add paths: local `.gguf` import, direct URL download (optional SHA-256), repository ID → file/quant picker. |
 | `src/client/api.ts` | Typed same-origin JSON client; unwraps `ApiOk<T>` and turns `ApiErrorBody`/network failures into readable errors. |
@@ -100,7 +100,7 @@ The page registers only a settings section; it does not contribute to the compos
 | Method & path | Request | `data` on success | Purpose |
 | --- | --- | --- | --- |
 | `GET /state` | — | `LocalModelsState` | Runtime info, hardware sample, model views (with `runtimeStatus`), all download tasks, version, provider, data dir. Also refreshes router health and merges installer progress (`installSupported`, `installInProgress`, `installProgress`, `installError`). |
-| `POST /search` | `{ source: 'curated' \| 'huggingface' \| 'modelscope', query?, vendor?, page?, limit? }` | `SearchResult` | Catalog search (`limit` 1–50, default 20; curated is offline). |
+| `POST /search` | `{ source: 'curated' \| 'huggingface' \| 'modelscope', query?, vendor?, page?, limit? }` | `SearchResult` | Catalog search (`limit` 1–50, default 20; curated is offline). `vendor` is the publisher filter used by the Model library's **Publisher** dropdown; the UI only offers publishers from the current results. |
 | `POST /detail` | `{ source, repoId, revision? }` | `RepoDetail` (model, revision, variants, page URL, note) | Quantization list and metadata for one repository. |
 | `POST /downloads` | `DownloadRequest` (`kind: 'repo'` with `source/repoId/quant/revision?`, or `kind: 'url'` with `url/name?/sha256?`) | `{ task }` | Enqueue a download. The Host resolves the plan/paths/checksums; the browser never supplies file paths. |
 | `POST /downloads/action` | `{ id, action: 'pause' \| 'resume' \| 'cancel' \| 'retry' \| 'dismiss' }` | `ActionResult` (`message?`, `task?`) | Control one download task. |
