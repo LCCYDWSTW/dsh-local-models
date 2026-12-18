@@ -156,10 +156,12 @@ function parseModelAction(value: unknown): ModelActionRequest {
   return { id, action: action as 'start' | 'stop' | 'delete' }
 }
 
-function parseImportRequest(value: unknown): ImportRequest {
-  const body = asObject(value)
-  const request: ImportRequest = { path: requiredString(body, 'path') }
-  const name = optionalString(body, 'name')
+  function parseImportRequest(value: unknown): ImportRequest {
+    const body = asObject(value)
+    const request: ImportRequest = { path: requiredString(body, 'path') }
+    const mmprojPath = optionalString(body, 'mmprojPath')
+    if (mmprojPath !== undefined) request.mmprojPath = mmprojPath
+    const name = optionalString(body, 'name')
   if (name !== undefined) request.name = name
   const contextWindow = optionalPositiveInt(body, 'contextWindow', 1_048_576)
   if (contextWindow !== undefined) request.contextWindow = contextWindow

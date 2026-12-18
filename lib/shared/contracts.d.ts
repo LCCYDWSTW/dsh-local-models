@@ -11,6 +11,8 @@ export type ModelOrigin = CatalogSource | 'url' | 'local';
  * forwards the host prompt and tool definitions for agent-style use.
  */
 export type ModelMode = 'light' | 'standard';
+/** Request modalities one model route accepts. Local models are always text-capable. */
+export type ModelInputModality = 'text' | 'image';
 /** One installed file. Paths are absolute on the Host, never sent to a model. */
 export interface InstalledFile {
     role: 'model' | 'mmproj';
@@ -31,6 +33,8 @@ export interface InstalledModel {
     vendor?: string;
     family?: string;
     params?: string;
+    /** Advertised capabilities. `['text', 'image']` means a paired `mmproj` was loaded. */
+    inputModalities?: ModelInputModality[];
     license?: string;
     licenseUrl?: string;
     pageUrl?: string;
@@ -92,6 +96,8 @@ export interface CatalogModel {
     licenseUrl?: string;
     gated?: boolean;
     params?: string;
+    /** Known capabilities from the search detail or upstream task; omitted when unknown. */
+    inputModalities?: ModelInputModality[];
     sizeBytes?: number;
     updatedAt?: string;
     tags?: string[];
@@ -111,6 +117,11 @@ export interface CatalogFile {
     path: string;
     sizeBytes: number;
     sha256?: string;
+    /**
+     * Download role. Omitted means `model`; `mmproj` marks a vision projector that
+     * is installed with the same model and passed to llama-server.
+     */
+    role?: 'model' | 'mmproj';
 }
 /** One selectable download variant, e.g. Q4_K_M. */
 export interface QuantVariant {
@@ -207,6 +218,8 @@ export interface ModelActionRequest {
 /** Import an existing `.gguf` file without copying its bytes. */
 export interface ImportRequest {
     path: string;
+    /** Optional absolute path to a GGUF `mmproj` vision projector paired with `path`. */
+    mmprojPath?: string;
     name?: string;
     contextWindow?: number;
     maxTokens?: number;

@@ -8,7 +8,10 @@ import type { RepoFile } from './types.js'
 import { displayModelName, guessParams } from './quant.js'
 import { encodePathSegments } from './paths.js'
 
-export const HF_ALLOWED_PIPELINES: readonly string[] = ['text-generation', 'text2text-generation', 'conversational']
+export const HF_TEXT_PIPELINES: readonly string[] = ['text-generation', 'text2text-generation', 'conversational']
+/** Visual GGUF pipelines accepted only with evidence that the repo ships GGUF files. */
+export const HF_VISION_PIPELINES: readonly string[] = ['image-text-to-text', 'visual-question-answering']
+export const HF_ALLOWED_PIPELINES: readonly string[] = [...HF_TEXT_PIPELINES, ...HF_VISION_PIPELINES]
 
 export interface HfCardData {
   license?: unknown
@@ -31,6 +34,7 @@ export interface HfModelRaw {
   disabled?: boolean
   tags?: string[]
   pipeline_tag?: string
+  library_name?: string
   createdAt?: string
   lastModified?: string
   sha?: string
@@ -82,7 +86,13 @@ export function hfResolveUrl(endpoint: string, repoId: string, revision: string,
   return `${trimEndpoint(endpoint)}/${hfModelPath(repoId)}/resolve/${encodeURIComponent(revision)}/${encodePathSegments(filePath)}`
 }
 
-/** Build the public search URL (no token; caller adds auth for the matching origin). */
+/**
+ * Build the public search URL (no token; caller adds auth for the matching
+ * origin). Only `filter=gguf` is sent upstream: Hugging Face ANDs multiple
+ * `filter` values, so asking for both `text-generation` and a vision task
+ * would exclude vision-only repositories. Task/pipeline filtering (text and
+ * visual, no audio or pure image generation) happens in `mapHfSearchItem`.
+ */
 export function buildHfSearchUrl(
   endpoint: string,
   options: { query?: string; vendor?: string; fetchLimit: number },
@@ -92,7 +102,6 @@ export function buildHfSearchUrl(
   if (query) params.set('search', query)
   if (options.vendor?.trim()) params.set('author', options.vendor.trim())
   params.append('filter', 'gguf')
-  params.append('filter', 'text-generation')
   params.set('sort', 'downloads')
   params.set('direction', '-1')
   params.set('limit', String(options.fetchLimit))
@@ -139,9 +148,22 @@ function isGated(raw: HfModelRaw): boolean {
   return raw.gated === true || (typeof raw.gated === 'string' && raw.gated.trim() !== '' && raw.gated.trim().toLowerCase() !== 'false')
 }
 
+/** Visual pipelines are only accepted when the repo actually carries GGUF files. */
+export function hasHfGgufEvidence(raw: HfModelRaw, id?: string): boolean {
+  const tags = Array.isArray(raw.tags) ? raw.tags : []
+  if (tags.some(tag => typeof tag === 'string' && (tag.toLowerCase() === 'gguf' || tag.toLowerCase().startsWith('library:gguf')))) return true
+  if (typeof raw.library_name === 'string' && raw.library_name.trim().toLowerCase() === 'gguf') return true
+  if (raw.gguf !== undefined && raw.gguf !== null) return true
+  if (Array.isArray(raw.siblings) && raw.siblings.some(sibling => typeof sibling?.rfilename === 'string' && sibling.rfilename.toLowerCase().endsWith('.gguf'))) return true
+  const repoId = id ?? raw.id ?? raw.modelId ?? ''
+  return /(^|[-_.])gguf$/i.test(repoId)
+}
+
 /**
  * Normalize one search hit. Returns undefined for private/gated repositories,
- * non-text-generation pipelines, and entries missing an id.
+ * audio / pure image-generation pipelines, visual repos without GGUF evidence,
+ * and entries missing an id. Text pipelines keep the original permissive rules;
+ * accepted visual pipelines advertise `inputModalities: ['text', 'image']`.
  */
 export function mapHfSearchItem(raw: HfModelRaw, pageBase = 'https://huggingface.co'): CatalogModel | undefined {
   if (raw === null || typeof raw !== 'object') return undefined
@@ -150,10 +172,24 @@ export function mapHfSearchItem(raw: HfModelRaw, pageBase = 'https://huggingface
   if (raw.private === true || raw.disabled === true || isGated(raw)) return undefined
   const tags = Array.isArray(raw.tags) ? raw.tags.filter((tag): tag is string => typeof tag === 'string') : []
   const pipeline = nonEmptyString(raw.pipeline_tag)
+  let vision = false
   if (pipeline !== undefined) {
-    if (!HF_ALLOWED_PIPELINES.includes(pipeline)) return undefined
-  } else if (!tags.some(tag => HF_ALLOWED_PIPELINES.includes(tag))) {
-    return undefined
+    if (HF_TEXT_PIPELINES.includes(pipeline)) {
+      vision = false
+    } else if (HF_VISION_PIPELINES.includes(pipeline)) {
+      if (!hasHfGgufEvidence(raw, id)) return undefined
+      vision = true
+    } else {
+      return undefined
+    }
+  } else {
+    const tagVision = tags.some(tag => HF_VISION_PIPELINES.includes(tag))
+    const tagText = tags.some(tag => HF_TEXT_PIPELINES.includes(tag))
+    if (tagVision && hasHfGgufEvidence(raw, id)) {
+      vision = true
+    } else if (!tagText) {
+      return undefined
+    }
   }
   const pageUrl = `${trimEndpoint(pageBase)}/${hfModelPath(id)}`
   const name = displayModelName(id)
@@ -172,6 +208,7 @@ export function mapHfSearchItem(raw: HfModelRaw, pageBase = 'https://huggingface
     gated: false,
     ...(guessParams(name) ?? guessParams(id) ? { params: guessParams(name) ?? guessParams(id) } : {}),
     ...(sizeCandidates.length > 0 ? { sizeBytes: sizeCandidates[0] } : {}),
+    inputModalities: vision ? ['text', 'image'] : ['text'],
     ...(nonEmptyString(raw.lastModified) ? { updatedAt: nonEmptyString(raw.lastModified) } : {}),
     tags: tags.slice(0, 30),
     ...(typeof raw.sha === 'string' && /^[0-9a-f]{40}$/i.test(raw.sha) ? { revision: raw.sha } : {}),

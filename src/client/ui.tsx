@@ -7,7 +7,7 @@
 import type { ReactNode } from 'react'
 import type { QuantVariant } from '../shared/contracts'
 import type { Translate } from './locales'
-import { basename, formatBytes } from './pure'
+import { basename, formatBytes, variantHasMmproj } from './pure'
 
 type IconProps = { size?: number }
 
@@ -173,6 +173,15 @@ export function IconSpark({ size = 16 }: IconProps) {
     </Svg>
   )
 }
+/** Eye glyph marking a vision (image-input) model or projector hint. */
+export function IconEye({ size = 16 }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M1.7 8c1.2-2.3 3.6-3.9 6.3-3.9S13.1 5.7 14.3 8c-1.2 2.3-3.6 3.9-6.3 3.9S2.9 10.3 1.7 8Z" />
+      <circle cx="8" cy="8" r="2" />
+    </Svg>
+  )
+}
 
 /** A small status pill with a semantic tone. */
 export function Chip({ tone = 'neutral', children, className }: { tone?: string; children: ReactNode; className?: string }) {
@@ -244,7 +253,10 @@ export function QuantList({ t, variants, gated, busyKey, onDownload }: QuantList
     <div className="lm-quantList">
       {variants.map((variant, index) => {
         const busy = busyKey === variant.id
-        const firstFile = variant.files[0]?.path ?? ''
+        const hasMmproj = variantHasMmproj(variant)
+        // The hint names the main model file, never the projector filename.
+        const mainFile = variant.files.find(file => file.role !== 'mmproj') ?? variant.files[0]
+        const firstFile = mainFile?.path ?? ''
         const fileCount = variant.files.length
         const key = variant.id.length > 0 ? variant.id : `variant-${index}`
         return (
@@ -255,12 +267,19 @@ export function QuantList({ t, variants, gated, busyKey, onDownload }: QuantList
                 {variant.recommended === true
                   ? <span className="lm-badge lm-badgeBrand">{t('catalog.detail.recommended')}</span>
                   : null}
+                {hasMmproj
+                  ? (
+                    <span className="lm-badge lm-badgeVision" title={t('catalog.detail.includesMmprojHint')}>
+                      <IconEye size={11} />{t('catalog.detail.includesMmproj')}
+                    </span>
+                  )
+                  : null}
               </div>
               {variant.note === undefined || variant.note.length === 0 ? null : <p className="lm-variantNote">{variant.note}</p>}
               {firstFile.length === 0
                 ? null
                 : (
-                  <span className="lm-variantFiles" title={variant.files.map(file => file.path).join('\n')}>
+                  <span className="lm-variantFiles" title={variant.files.filter(file => file.role !== 'mmproj').map(file => file.path).join('\n')}>
                     {basename(firstFile)}
                     {fileCount > 1 ? ` · ${t('catalog.detail.files', { n: fileCount })}` : ''}
                   </span>

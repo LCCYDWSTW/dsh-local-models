@@ -6,6 +6,9 @@
  */
 import type { CatalogModel } from '../../shared/contracts.js';
 import type { RepoFile } from './types.js';
+export declare const MS_TEXT_TASKS: readonly string[];
+/** Visual GGUF tasks accepted only with evidence of GGUF files (`library:gguf` tag or a -GGUF repo id). */
+export declare const MS_VISION_TASKS: readonly string[];
 export declare const MS_ALLOWED_TASKS: readonly string[];
 export interface MsSearchItemRaw {
     id?: string;
@@ -61,6 +64,12 @@ export interface MsCommitsData {
 }
 export declare function msModelPath(repoId: string): string;
 export declare function msPageUrl(endpoint: string, repoId: string): string;
+/**
+ * ModelScope only honours a single repeated `filter.task` value (later values
+ * are ignored), so we filter by `filter.library=gguf` only and apply the
+ * text/vision task allowlist in `mapMsSearchItem`. That keeps text and vision
+ * GGUF repos in the same downloads-sorted result stream.
+ */
 export declare function buildMsSearchUrl(endpoint: string, options: {
     query?: string;
     vendor?: string;
@@ -78,7 +87,15 @@ export declare function msLicenseOf(raw: {
     license?: string;
     tags?: string[];
 }): string | undefined;
-/** Normalize one ModelScope search hit (public text-generation GGUF only). */
+export declare function hasMsGgufEvidence(raw: {
+    tags?: string[];
+}, id: string): boolean;
+/**
+ * Normalize one ModelScope search hit. Public GGUF text and vision repos are
+ * accepted; audio / pure image generation / other tasks are rejected. Visual
+ * repos advertise `inputModalities: ['text', 'image']`; legacy hits without
+ * any task keep the previous text-generation assumption.
+ */
 export declare function mapMsSearchItem(raw: MsSearchItemRaw, pageBase?: string): CatalogModel | undefined;
 /** Map a ModelScope detail payload (no readme) to a CatalogModel. */
 export declare function msModelFromDetail(raw: MsSearchItemRaw, pageBase?: string): CatalogModel | undefined;

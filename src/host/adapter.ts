@@ -27,7 +27,7 @@ import type {
 } from '@deepseek-ai/dsh-llm'
 
 import type { InstalledModel } from '../shared/contracts.js'
-import { buildChatRequest } from './history.js'
+import { modelInputModalities, prepareChatRequest, type AttachmentStoreLike } from './history.js'
 import type { RuntimeAccess } from './runtime-contract.js'
 import { abortError, readSse } from './sse.js'
 
@@ -47,6 +47,12 @@ export interface LocalModelsAdapterOptions {
   models: AdapterModelSource
   /** Short persona used by light-mode conversations. */
   lightSystemPrompt: string
+  /**
+   * Resolves DSH's attachment service on demand for vision-model image input.
+   * Omitted, or returning undefined, makes an image-bearing vision request fail
+   * with a clear `UNSUPPORTED_CONTENT` error instead of sending broken content.
+   */
+  resolveAttachments?: () => AttachmentStoreLike | undefined
   /** Fetch implementation override for tests; defaults to the global fetch. */
   fetch?: typeof globalThis.fetch
 }
@@ -663,6 +669,7 @@ export class LocalModelsAdapter extends LlmAdapter {
   private readonly runtime: RuntimeAccess
   private readonly models: AdapterModelSource
   private readonly lightSystemPrompt: string
+  private readonly resolveAttachments: (() => AttachmentStoreLike | undefined) | undefined
   private readonly fetchImpl: typeof globalThis.fetch
 
   constructor(options: LocalModelsAdapterOptions) {
@@ -671,6 +678,7 @@ export class LocalModelsAdapter extends LlmAdapter {
     this.runtime = options.runtime
     this.models = options.models
     this.lightSystemPrompt = options.lightSystemPrompt ?? ''
+    this.resolveAttachments = options.resolveAttachments
     this.fetchImpl = options.fetch ?? ((input, init) => globalThis.fetch(input, init))
   }
 
@@ -691,7 +699,7 @@ export class LocalModelsAdapter extends LlmAdapter {
         id: model.id,
         name: model.name,
         ...(description === undefined || description.length === 0 ? {} : { description }),
-        inputModalities: ['text'] as const,
+        inputModalities: modelInputModalities(model),
       }
     })
   }
@@ -710,7 +718,7 @@ export class LocalModelsAdapter extends LlmAdapter {
       id: model,
       name: entry.name,
       ...(description === undefined || description.length === 0 ? {} : { description }),
-      inputModalities: ['text'] as const,
+      inputModalities: modelInputModalities(entry),
       context: { contextWindow: entry.contextWindow },
       defaultMaxTokens: entry.maxTokens,
     }
@@ -733,7 +741,7 @@ export class LocalModelsAdapter extends LlmAdapter {
       const endpoint = await this.runtime.ensureModelLoaded(options.model, signal)
       if (signal.aborted) throw abortError(signal)
       const url = chatCompletionsUrl(endpoint.baseUrl)
-      const body = buildChatRequest(model, options, this.lightSystemPrompt)
+      const body = await prepareChatRequest(model, options, this.lightSystemPrompt, this.resolveAttachments, signal)
       const headers: Record<string, string> = {
         ...attributionHeaders(),
         'content-type': 'application/json',

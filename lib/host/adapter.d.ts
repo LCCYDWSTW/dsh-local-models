@@ -10,6 +10,7 @@
 import { LlmAdapter } from '@deepseek-ai/dsh-llm';
 import type { BuiltinLlmFailureCode, FinishReason, GenerateOptions, LlmFailure, LlmModelInfo, LlmProviderInfo, LlmResolvedModelInfo, StreamChunk, TokenUsage } from '@deepseek-ai/dsh-llm';
 import type { InstalledModel } from '../shared/contracts.js';
+import { type AttachmentStoreLike } from './history.js';
 import type { RuntimeAccess } from './runtime-contract.js';
 /** Installed-model lookup the adapter reads without filesystem or runtime I/O. */
 export interface AdapterModelSource {
@@ -26,6 +27,12 @@ export interface LocalModelsAdapterOptions {
     models: AdapterModelSource;
     /** Short persona used by light-mode conversations. */
     lightSystemPrompt: string;
+    /**
+     * Resolves DSH's attachment service on demand for vision-model image input.
+     * Omitted, or returning undefined, makes an image-bearing vision request fail
+     * with a clear `UNSUPPORTED_CONTENT` error instead of sending broken content.
+     */
+    resolveAttachments?: () => AttachmentStoreLike | undefined;
     /** Fetch implementation override for tests; defaults to the global fetch. */
     fetch?: typeof globalThis.fetch;
 }
@@ -119,6 +126,7 @@ export declare class LocalModelsAdapter extends LlmAdapter {
     private readonly runtime;
     private readonly models;
     private readonly lightSystemPrompt;
+    private readonly resolveAttachments;
     private readonly fetchImpl;
     constructor(options: LocalModelsAdapterOptions);
     /** Provider group label from plugin configuration; the id must equal the route. */

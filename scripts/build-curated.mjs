@@ -42,7 +42,12 @@ const TIMEOUT_MS = Number(argValue('--timeout-ms', '25000')) || 25000
 const HF_TOKEN = (process.env.HF_TOKEN || '').trim()
 const MS_TOKEN = (process.env.MODELSCOPE_API_TOKEN || '').trim()
 
-/** The first version of the curated catalog: 8 public, text-generation GGUF models. */
+/**
+ * The curated catalog: public GGUF models including paired vision models. A
+ * vision seed needs at least one `mmproj` projector in its file list; the
+ * runtime passes that projector to llama-server and the adapter advertises
+ * image input for the installed model.
+ */
 export const SEEDS = [
   {
     id: 'qwen3-8b',
@@ -123,6 +128,26 @@ export const SEEDS = [
     params: '20B (MoE)',
     description: 'OpenAI 开源 gpt-oss 20B 混合专家模型（约 3.6B 激活参数），Apache-2.0 许可；擅长推理与工具调用，建议 16GB 以上内存。',
     tags: ['openai', 'gpt-oss', 'moe', 'reasoning'],
+  },
+  {
+    id: 'qwen2.5-vl-3b-instruct',
+    repoId: 'ggml-org/Qwen2.5-VL-3B-Instruct-GGUF',
+    name: 'Qwen2.5-VL-3B-Instruct',
+    vendor: 'Qwen',
+    family: 'Qwen2.5-VL',
+    params: '3B',
+    description: '通义千问 Qwen2.5-VL 3B 视觉语言模型（llama.cpp GGUF）：读图并用中文或英文回答，Apache-2.0 许可；推荐 Q4_K_M 加配套视觉投影文件，适合约 8GB 显存的机器。',
+    tags: ['qwen', 'qwen2.5-vl', 'vision', 'multimodal', 'image', 'chinese'],
+  },
+  {
+    id: 'smolvlm-256m-instruct',
+    repoId: 'ggml-org/SmolVLM-256M-Instruct-GGUF',
+    name: 'SmolVLM-256M-Instruct',
+    vendor: 'Hugging Face',
+    family: 'SmolVLM',
+    params: '256M',
+    description: '超轻量视觉语言模型 SmolVLM 256M（llama.cpp GGUF）：约 0.3GB 即可让本地对话“看图”，适合低配设备与快速试用，Apache-2.0 许可。',
+    tags: ['smolvlm', 'vision', 'multimodal', 'image', 'tiny', 'chinese'],
   },
 ]
 
@@ -205,8 +230,8 @@ async function fetchHuggingFace(seed) {
   const licenseRaw = raw.cardData?.license || (Array.isArray(raw.tags) ? raw.tags.find(tag => typeof tag === 'string' && tag.startsWith('license:'))?.slice(8) : '') || raw.cardData?.license_name
   if (!licenseRaw || typeof licenseRaw !== 'string') fail(`Hugging Face ${seed.repoId}: 无许可证信息（cardData.license）`)
   const pipeline = raw.pipeline_tag
-  if (pipeline && !['text-generation', 'text2text-generation', 'conversational'].includes(pipeline)) {
-    fail(`Hugging Face ${seed.repoId}: pipeline_tag=${pipeline} 不是文本生成模型`)
+  if (pipeline && !['text-generation', 'text2text-generation', 'conversational', 'image-text-to-text', 'visual-question-answering'].includes(pipeline)) {
+    fail(`Hugging Face ${seed.repoId}: pipeline_tag=${pipeline} 不是受支持的文本或多模态生成模型`)
   }
 
   const entries = []

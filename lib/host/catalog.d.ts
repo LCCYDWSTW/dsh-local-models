@@ -14,7 +14,7 @@ export { CatalogError, isCatalogError } from './catalog/errors.js';
 export { buildHfSearchUrl, hfFilesFromTree, mapHfSearchItem } from './catalog/hf.js';
 export { buildMsSearchUrl, mapMsSearchItem, msFilesFromListing } from './catalog/ms.js';
 export { curatedVariants, findCuratedEntry, findCuratedVariant, searchCurated } from './catalog/curated.js';
-export { groupQuantVariants, parseGgufPath, extractQuantToken, isAuxiliaryGgufPath, pickRecommendedVariant, guessParams, formatParamCount, displayModelName, PREFERRED_QUANTS } from './catalog/quant.js';
+export { groupQuantVariants, parseGgufPath, extractQuantToken, isAuxiliaryGgufPath, pickRecommendedVariant, guessParams, formatParamCount, displayModelName, PREFERRED_QUANTS, isProjectorGgufPath, parseProjectorPath, chooseProjectorForVariant, PROJECTOR_QUANT_PREFERENCE, variantHasProjector, variantsHaveProjector, inputModalitiesForVariants } from './catalog/quant.js';
 export { isSafeRelativePath, normalizeRelativePath } from './catalog/paths.js';
 export { CURATED_GENERATED_AT };
 export type { CatalogDownloadPlan, CatalogServiceOptions, CatalogTokens, RepoDownloadRequest, RepoFile, RepoSourceRef, ResolvedFileRequest, UpstreamSource } from './catalog/types.js';

@@ -7,10 +7,32 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
-import type { InstalledModel, ModelMode } from '../shared/contracts.js'
+import type { InstalledModel, ModelInputModality, ModelMode } from '../shared/contracts.js'
 import type { ResolvedConfig } from './config.js'
 
 const MODELS_FILE = 'models.json'
+
+/**
+ * Normalize advertised input modalities. Local models are always text-capable,
+ * so the only valid shapes are `['text']` and `['text', 'image']`; missing,
+ * empty or unknown values fall back to text-only instead of failing a load.
+ */
+export function normalizeInputModalities(value: unknown): ModelInputModality[] {
+  const hasImage = Array.isArray(value) && value.some(item => item === 'image')
+  return hasImage ? ['text', 'image'] : ['text']
+}
+
+function hydrateModel(model: InstalledModel): InstalledModel {
+  return { ...model, inputModalities: normalizeInputModalities(model.inputModalities) }
+}
+
+function cloneModel(model: InstalledModel): InstalledModel {
+  return {
+    ...model,
+    ...(model.inputModalities === undefined ? {} : { inputModalities: [...model.inputModalities] }),
+    files: model.files.map(file => ({ ...file })),
+  }
+}
 
 export interface ModelStoreOptions {
   dataDir: string
@@ -113,7 +135,9 @@ export class ModelStore {
       ensureDir(this.runtimeDir),
     ])
     const data = await readJson<{ models?: InstalledModel[] }>(this.modelsFile, { models: [] })
-    this.models = Array.isArray(data.models) ? data.models.filter(isInstalledModel) : []
+    // Older records may predate `inputModalities`; default them to text-only in
+    // memory without rewriting models.json until an update is saved.
+    this.models = Array.isArray(data.models) ? data.models.filter(isInstalledModel).map(hydrateModel) : []
   }
 
   /**
@@ -126,19 +150,19 @@ export class ModelStore {
     }
     try {
       const parsed = JSON.parse(readFileSync(this.modelsFile, 'utf8')) as { models?: InstalledModel[] }
-      this.models = Array.isArray(parsed.models) ? parsed.models.filter(isInstalledModel) : []
+      this.models = Array.isArray(parsed.models) ? parsed.models.filter(isInstalledModel).map(hydrateModel) : []
     } catch {
       this.models = []
     }
   }
 
   list(): InstalledModel[] {
-    return this.models.map(model => ({ ...model, files: model.files.map(file => ({ ...file })) }))
+    return this.models.map(cloneModel)
   }
 
   get(id: string): InstalledModel | undefined {
     const found = this.models.find(model => model.id === id)
-    return found === undefined ? undefined : { ...found, files: found.files.map(file => ({ ...file })) }
+    return found === undefined ? undefined : cloneModel(found)
   }
 
   has(id: string): boolean {
@@ -153,6 +177,7 @@ export class ModelStore {
   prepare(model: Omit<InstalledModel, 'contextWindow' | 'maxTokens' | 'mode' | 'installedAt' | 'sizeBytes'> & Partial<Pick<InstalledModel, 'contextWindow' | 'maxTokens' | 'mode' | 'installedAt' | 'sizeBytes'>>): InstalledModel {
     return {
       ...model,
+      inputModalities: normalizeInputModalities(model.inputModalities),
       contextWindow: model.contextWindow ?? this.defaults.defaultContextWindow,
       maxTokens: model.maxTokens ?? this.defaults.defaultMaxTokens,
       mode: model.mode ?? this.defaults.defaultMode,
@@ -163,7 +188,7 @@ export class ModelStore {
 
   async add(model: InstalledModel): Promise<InstalledModel> {
     if (this.has(model.id)) throw new Error(`Model "${model.id}" already exists`)
-    this.models.push({ ...model, files: model.files.map(file => ({ ...file })) })
+    this.models.push(cloneModel({ ...model, inputModalities: normalizeInputModalities(model.inputModalities) }))
     await this.persist()
     return this.get(model.id)!
   }
@@ -176,6 +201,7 @@ export class ModelStore {
       ...current,
       ...patch,
       id: current.id,
+      inputModalities: normalizeInputModalities(patch.inputModalities ?? current.inputModalities),
       files: (patch.files ?? current.files).map(file => ({ ...file })),
     }
     this.models[index] = next
@@ -188,7 +214,7 @@ export class ModelStore {
     if (index < 0) return undefined
     const [removed] = this.models.splice(index, 1)
     await this.persist()
-    return removed === undefined ? undefined : { ...removed, files: removed.files.map(file => ({ ...file })) }
+    return removed === undefined ? undefined : cloneModel(removed)
   }
 
   /** Serialize persistence without clobbering concurrent updates. */

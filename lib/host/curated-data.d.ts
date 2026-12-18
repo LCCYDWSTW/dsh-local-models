@@ -7,8 +7,8 @@
  *   node scripts/build-curated.mjs
  * (set HF_ENDPOINT for a Hugging Face-compatible mirror if needed).
  *
- * Generated at: 2026-12-17T16:39:17.749Z
+ * Generated at: 2026-12-18T06:48:22.939Z
  */
 import type { CuratedEntry } from './catalog/curated.js';
-export declare const CURATED_GENERATED_AT = "2026-12-17T16:39:17.749Z";
+export declare const CURATED_GENERATED_AT = "2026-12-18T06:48:22.939Z";
 export declare const CURATED_ENTRIES: CuratedEntry[];

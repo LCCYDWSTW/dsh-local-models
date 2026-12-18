@@ -18,6 +18,7 @@ import { CatalogService } from './catalog.js'
 import { syncCompactionPolicies, type CompactionConfigEditor } from './compaction.js'
 import { ConfigSchema, resolveConfig, type Config as LocalModelsConfig } from './config.js'
 import { DownloadManager } from './downloads.js'
+import type { AttachmentStoreLike } from './history.js'
 import { importLocalGguf } from './import.js'
 import type { Logger, RuntimeManager } from './runtime-contract.js'
 import { createRuntimeManager } from './runtime.js'
@@ -171,11 +172,33 @@ export async function apply(rawCtx: Context, rawConfig: LocalModelsConfig): Prom
     onModelsChanged: notifyModelsUpdated,
   })
 
+  // Attachments is an optional service. `ctx.get` does not cross service
+  // injection scopes in this composition, so resolve it through a scoped
+  // optional injection (the same pattern as webServer below) and let the
+  // adapter read the current handle lazily when a vision request needs it.
+  // Never part of `inject`: text-only deployments and downloads still work
+  // without any attachment provider, and images fail clearly at request time.
+  let attachments: AttachmentStoreLike | undefined
+  try {
+    ctx.inject(['attachments'], (hostCtx) => {
+      try {
+        attachments = hostCtx.get('attachments') as AttachmentStoreLike | undefined
+        bootLog(`attachments injected — service=${attachments === undefined ? 'undefined' : 'present'}`)
+        hostCtx.effect(() => () => { attachments = undefined }, 'local-models: release attachments handle')
+      } catch {
+        attachments = undefined
+      }
+    })
+  } catch {
+    attachments = undefined
+  }
+
   const adapter = new LocalModelsAdapter({
     providerName: config.providerName,
     runtime,
     models: store,
     lightSystemPrompt: config.lightSystemPrompt,
+    resolveAttachments: () => attachments,
   })
 
   // Register the provider before doing slower init work so the catalog can

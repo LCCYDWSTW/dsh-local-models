@@ -26,6 +26,7 @@ import {
   formatContext,
   formatEta,
   formatSpeed,
+  isVisionInstalled,
   modelStatusTone,
   type TabId,
 } from './pure'
@@ -34,6 +35,7 @@ import {
   IconAlert,
   IconArrowRight,
   IconDownload,
+  IconEye,
   IconFolder,
   IconLayers,
   IconPlay,
@@ -231,6 +233,7 @@ function ModelCard({
   const errorText = runtimeMessage ?? t(statusKey)
   const modeBusy = busy && busyAction === 'setMode'
   const deleting = busy && busyAction === 'delete'
+  const vision = isVisionInstalled(model)
   return (
     <div className="lm-model" aria-busy={busy || undefined}>
       <div className="lm-modelTop">
@@ -247,6 +250,13 @@ function ModelCard({
         ? <p className="lm-modelDesc">{model.description}</p>
         : null}
       <div className="lm-modelMeta">
+        {vision
+          ? (
+            <span className="lm-badge lm-badgeVision" title={t('installed.visionHint')}>
+              <IconEye size={11} />{t('installed.visionBadge')}
+            </span>
+          )
+          : null}
         <span className="lm-metaChip" title={t('catalog.detail.size')}>{formatBytes(size)}</span>
         <span className="lm-metaChip">{t('installed.context', { context: formatContext(model.contextWindow) })}</span>
         {model.license !== undefined && model.license.length > 0

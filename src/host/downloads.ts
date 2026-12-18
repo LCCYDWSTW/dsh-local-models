@@ -115,6 +115,8 @@ interface DownloadFile {
   path: string
   sizeBytes: number
   sha256?: string
+  /** `mmproj` marks a vision projector that is installed alongside the model. */
+  role: 'model' | 'mmproj'
 }
 
 interface InternalEntry {
@@ -392,12 +394,20 @@ export class DownloadManager {
       for (const file of plan.files) {
         if (file === null || typeof file !== 'object' || typeof file.path !== 'string' || !isSafeRelativePath(file.path)) return undefined
         if (!Number.isFinite(file.sizeBytes) || file.sizeBytes <= 0) return undefined
+        const rawRole = (file as { role?: unknown }).role
+        if (rawRole !== undefined && rawRole !== 'model' && rawRole !== 'mmproj') return undefined
         const rel = normalizeRelativePath(file.path)
         if (seen.has(rel)) return undefined
         seen.add(rel)
         total += file.sizeBytes
-        files.push({ path: rel, sizeBytes: file.sizeBytes, ...(typeof file.sha256 === 'string' && /^[0-9a-f]{64}$/i.test(file.sha256) ? { sha256: file.sha256.toLowerCase() } : {}) })
+        files.push({
+          path: rel,
+          sizeBytes: file.sizeBytes,
+          ...(rawRole === 'model' || rawRole === 'mmproj' ? { role: rawRole } : {}),
+          ...(typeof file.sha256 === 'string' && /^[0-9a-f]{64}$/i.test(file.sha256) ? { sha256: file.sha256.toLowerCase() } : {}),
+        })
       }
+      if (!files.some(file => (file.role ?? 'model') === 'model')) return undefined
       const sources: CatalogDownloadPlan['sources'] = []
       for (const source of plan.sources) {
         if (source === null || typeof source !== 'object') return undefined
@@ -473,11 +483,12 @@ export class DownloadManager {
       return plan.plan.files.map(file => ({
         path: normalizeRelativePath(file.path),
         sizeBytes: file.sizeBytes,
+        role: file.role === 'mmproj' ? 'mmproj' as const : 'model' as const,
         ...(file.sha256 ? { sha256: file.sha256.toLowerCase() } : {}),
       }))
     }
     const expected = plan.expectedSize && plan.expectedSize > 0 ? plan.expectedSize : entry.task.totalBytes > 0 ? entry.task.totalBytes : 0
-    return [{ path: plan.fileName, sizeBytes: expected, ...(plan.sha256 ? { sha256: plan.sha256 } : {}) }]
+    return [{ path: plan.fileName, sizeBytes: expected, role: 'model' as const, ...(plan.sha256 ? { sha256: plan.sha256 } : {}) }]
   }
 
   private partPath(taskId: string, index: number): string {
@@ -794,12 +805,24 @@ export class DownloadManager {
       if (file === null || typeof file !== 'object' || typeof file.path !== 'string' || !isSafeRelativePath(file.path)) {
         throw new DownloadError('invalid_plan', '下载计划包含不安全的文件路径，已拒绝。')
       }
+      const rawRole = (file as { role?: unknown }).role
+      if (rawRole !== undefined && rawRole !== 'model' && rawRole !== 'mmproj') {
+        throw new DownloadError('invalid_plan', '下载计划包含无效的文件角色，已拒绝。')
+      }
       if (!Number.isFinite(file.sizeBytes) || file.sizeBytes <= 0) throw new DownloadError('invalid_plan', '下载计划包含无效的文件大小，已拒绝。')
       const rel = normalizeRelativePath(file.path)
       if (seen.has(rel.toLowerCase())) throw new DownloadError('invalid_plan', '下载计划包含重复的文件路径，已拒绝。')
       seen.add(rel.toLowerCase())
       total += file.sizeBytes
-      files.push({ path: rel, sizeBytes: file.sizeBytes, ...(file.sha256 && isSha256Hex(file.sha256) ? { sha256: file.sha256.toLowerCase() } : {}) })
+      files.push({
+        path: rel,
+        sizeBytes: file.sizeBytes,
+        ...(rawRole === 'model' || rawRole === 'mmproj' ? { role: rawRole } : {}),
+        ...(file.sha256 && isSha256Hex(file.sha256) ? { sha256: file.sha256.toLowerCase() } : {}),
+      })
+    }
+    if (!files.some(file => (file.role ?? 'model') === 'model')) {
+      throw new DownloadError('invalid_plan', '下载计划缺少主模型文件，已拒绝。')
     }
     const sources: CatalogDownloadPlan['sources'] = []
     for (const source of plan.sources) {
@@ -1091,7 +1114,7 @@ export class DownloadManager {
     if (plan.kind === 'repo') {
       const request = this.catalog.resolveFileRequest(
         plan.plan,
-        { path: file.path, sizeBytes: file.sizeBytes, ...(file.sha256 ? { sha256: file.sha256 } : {}) } as CatalogFile,
+        { path: file.path, sizeBytes: file.sizeBytes, role: file.role, ...(file.sha256 ? { sha256: file.sha256 } : {}) } as CatalogFile,
         sourceIndex,
       )
       originUrl = request.url
@@ -1309,6 +1332,7 @@ export class DownloadManager {
     await this.persist().catch(() => undefined)
     const hashes: string[] = []
     let allHaveSha = true
+    let checkedModelMagic = false
 
     for (let i = 0; i < ctx.files.length; i += 1) {
       this.throwIfAborted(signal)
@@ -1324,13 +1348,19 @@ export class DownloadManager {
         await rm(partial, { force: true }).catch(() => undefined)
         throw new DownloadError('verification_failed', `文件大小校验失败（期望 ${expectedSize} 字节，实际 ${st.size} 字节）；已移除损坏文件，可重试重新下载。`)
       }
-      if (i === 0) {
+      // Every projector and the first primary model file must carry the GGUF
+      // magic; later shards of a split model keep the legacy check-once rule.
+      const needsMagicCheck = file.role === 'mmproj' || (!checkedModelMagic && file.role === 'model')
+      if (needsMagicCheck) {
         const magic = await readMagic(partial)
         if (magic !== 'GGUF') {
           await rm(partial, { force: true }).catch(() => undefined)
-          throw new DownloadError('verification_failed', '下载的文件不是有效的 GGUF 模型（文件头不是 GGUF）；已移除，可重试或检查链接。')
+          throw new DownloadError('verification_failed', file.role === 'mmproj'
+            ? '下载的视觉投影文件（mmproj）不是有效的 GGUF（文件头不是 GGUF）；已移除，可重试或检查来源。'
+            : '下载的文件不是有效的 GGUF 模型（文件头不是 GGUF）；已移除，可重试或检查链接。')
         }
       }
+      if (file.role === 'model') checkedModelMagic = true
       let hash: string
       try {
         hash = await hashFile(partial, signal)
@@ -1380,6 +1410,7 @@ export class DownloadManager {
       let totalSize = 0
       for (let i = 0; i < ctx.files.length; i += 1) {
         const file = ctx.files[i]!
+        const role: InstalledFile['role'] = file.role === 'mmproj' ? 'mmproj' : 'model'
         const relative = normalizeRelativePath(file.path)
         const source = this.partPath(task.id, i)
         const destination = path.resolve(finalDir, relative)
@@ -1402,7 +1433,7 @@ export class DownloadManager {
         totalSize += st.size
         const hash = hashes[i]
         installedFiles.push({
-          role: 'model',
+          role,
           path: destination,
           relativePath: relative,
           sizeBytes: st.size,
@@ -1410,6 +1441,13 @@ export class DownloadManager {
         })
       }
       if (installedFiles.length === 0) throw new DownloadError('install_failed', '没有可安装的模型文件。')
+      // The loadable primary model is the first `role:'model'` entry, never a
+      // projector that happened to be listed first.
+      const primary = installedFiles.find(file => file.role === 'model')
+      if (primary === undefined) throw new DownloadError('install_failed', '下载计划缺少主模型文件，无法安装。')
+      const inputModalities: InstalledModel['inputModalities'] = installedFiles.some(file => file.role === 'mmproj')
+        ? ['text', 'image']
+        : ['text']
 
       const meta = plan.kind === 'repo' ? plan.plan : undefined
       const actualRevision = meta ? meta.sources[ctx.usedSourceIndex]?.revision ?? meta.revision : undefined
@@ -1430,7 +1468,8 @@ export class DownloadManager {
         ...(meta?.licenseUrl ? { licenseUrl: meta.licenseUrl } : {}),
         ...(meta?.pageUrl ? { pageUrl: meta.pageUrl } : {}),
         files: installedFiles,
-        primaryFile: installedFiles[0]!.path,
+        primaryFile: primary.path,
+        inputModalities,
         contextWindow: meta?.contextWindow ?? this.config.contextWindow,
         maxTokens: this.config.maxTokens,
         mode: this.config.defaultMode,

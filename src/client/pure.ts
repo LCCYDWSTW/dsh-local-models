@@ -6,8 +6,12 @@
  * Host side of the plugin.
  */
 import type {
+  CatalogModel,
   DownloadStatus,
   DownloadTask,
+  InstalledModel,
+  ModelInputModality,
+  QuantVariant,
   RuntimeInfo,
 } from '../shared/contracts'
 
@@ -303,4 +307,41 @@ export function modelStatusTone(status: string): StatusTone {
     default:
       return 'neutral'
   }
+}
+
+// ── Vision (image input / mmproj) helpers ────────────────────────────────
+
+/** Whether a modality list advertises image input. */
+export function supportsImage(modalities: readonly ModelInputModality[] | null | undefined): boolean {
+  return Array.isArray(modalities) && modalities.includes('image')
+}
+
+/**
+ * Whether an installed model accepts images. The explicit capability list is
+ * authoritative; older `models.json` entries without it still count as vision
+ * when a paired projector file (`role: 'mmproj'`) is present.
+ */
+export function isVisionInstalled(model: Pick<InstalledModel, 'inputModalities' | 'files'>): boolean {
+  if (supportsImage(model.inputModalities)) return true
+  return Array.isArray(model.files) && model.files.some(file => file?.role === 'mmproj')
+}
+
+/** Catalog results only carry the explicit modality list; absence means unknown/text. */
+export function isVisionCatalog(model: Pick<CatalogModel, 'inputModalities'>): boolean {
+  return supportsImage(model.inputModalities)
+}
+
+/** Whether a quantization carries a paired vision projector file. */
+export function variantHasMmproj(variant: Pick<QuantVariant, 'files'>): boolean {
+  return Array.isArray(variant.files) && variant.files.some(file => file?.role === 'mmproj')
+}
+
+/** Strip surrounding whitespace and one pair of quotes from a pasted path. */
+export function cleanPathInput(value: string): string {
+  return value.trim().replace(/^["']|["']$/g, '')
+}
+
+/** Whether a local path names a `.gguf` file (quotes and outer spaces ignored). */
+export function isGgufPath(value: string): boolean {
+  return /\.gguf$/i.test(cleanPathInput(value))
 }

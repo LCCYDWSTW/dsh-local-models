@@ -5,6 +5,9 @@
  */
 import type { CatalogModel } from '../../shared/contracts.js';
 import type { RepoFile } from './types.js';
+export declare const HF_TEXT_PIPELINES: readonly string[];
+/** Visual GGUF pipelines accepted only with evidence that the repo ships GGUF files. */
+export declare const HF_VISION_PIPELINES: readonly string[];
 export declare const HF_ALLOWED_PIPELINES: readonly string[];
 export interface HfCardData {
     license?: unknown;
@@ -26,6 +29,7 @@ export interface HfModelRaw {
     disabled?: boolean;
     tags?: string[];
     pipeline_tag?: string;
+    library_name?: string;
     createdAt?: string;
     lastModified?: string;
     sha?: string;
@@ -61,7 +65,13 @@ export declare function hfModelApiUrl(endpoint: string, repoId: string): string;
 export declare function hfTreeUrl(endpoint: string, repoId: string, revision: string, limit?: number): string;
 /** Public download URL; the hub answers with a short-lived CDN redirect. */
 export declare function hfResolveUrl(endpoint: string, repoId: string, revision: string, filePath: string): string;
-/** Build the public search URL (no token; caller adds auth for the matching origin). */
+/**
+ * Build the public search URL (no token; caller adds auth for the matching
+ * origin). Only `filter=gguf` is sent upstream: Hugging Face ANDs multiple
+ * `filter` values, so asking for both `text-generation` and a vision task
+ * would exclude vision-only repositories. Task/pipeline filtering (text and
+ * visual, no audio or pure image generation) happens in `mapHfSearchItem`.
+ */
 export declare function buildHfSearchUrl(endpoint: string, options: {
     query?: string;
     vendor?: string;
@@ -71,9 +81,13 @@ export declare function buildHfSearchUrl(endpoint: string, options: {
 export declare function hfLicenseOf(raw: HfModelRaw): string | undefined;
 export declare function hfLicenseUrlOf(raw: HfModelRaw, pageUrl: string): string;
 export declare function hfFamilyOf(raw: HfModelRaw): string | undefined;
+/** Visual pipelines are only accepted when the repo actually carries GGUF files. */
+export declare function hasHfGgufEvidence(raw: HfModelRaw, id?: string): boolean;
 /**
  * Normalize one search hit. Returns undefined for private/gated repositories,
- * non-text-generation pipelines, and entries missing an id.
+ * audio / pure image-generation pipelines, visual repos without GGUF evidence,
+ * and entries missing an id. Text pipelines keep the original permissive rules;
+ * accepted visual pipelines advertise `inputModalities: ['text', 'image']`.
  */
 export declare function mapHfSearchItem(raw: HfModelRaw, pageBase?: string): CatalogModel | undefined;
 /** Extract pin-ready GGUF files from a tree listing (`expand=true`). */

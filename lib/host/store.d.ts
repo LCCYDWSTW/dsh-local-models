@@ -1,5 +1,11 @@
-import type { InstalledModel, ModelMode } from '../shared/contracts.js';
+import type { InstalledModel, ModelInputModality, ModelMode } from '../shared/contracts.js';
 import type { ResolvedConfig } from './config.js';
+/**
+ * Normalize advertised input modalities. Local models are always text-capable,
+ * so the only valid shapes are `['text']` and `['text', 'image']`; missing,
+ * empty or unknown values fall back to text-only instead of failing a load.
+ */
+export declare function normalizeInputModalities(value: unknown): ModelInputModality[];
 export interface ModelStoreOptions {
     dataDir: string;
     defaultContextWindow: number;

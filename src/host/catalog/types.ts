@@ -64,6 +64,11 @@ export interface CatalogDownloadPlan {
   /** Variant id accepted by detail/downloadPlan (e.g. Q4_K_M). */
   quant: string
   quantLabel: string
+  /**
+   * Pinned files to download in order. `role:'mmproj'` entries are paired
+   * vision projectors; `role` omitted (or `'model'`) means model shards.
+   * `sizeBytes` below includes projectors.
+   */
   files: CatalogFile[]
   sizeBytes: number
   sources: RepoSourceRef[]

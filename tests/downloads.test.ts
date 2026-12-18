@@ -965,3 +965,371 @@ test('enqueue rejects a plan with traversal paths and never writes outside the d
     await h.cleanup()
   }
 })
+
+// ------------------------------------------------------- mmproj / vision pair
+
+/** Repo plan with roles as the catalog layer would emit them. */
+function repoPlan(options: { files: CatalogFile[]; [key: string]: unknown }): CatalogDownloadPlan {
+  return {
+    kind: 'repo',
+    source: 'huggingface',
+    repoId: 'Test/Demo-VL-GGUF',
+    revision: 'd'.repeat(40),
+    name: 'Demo-VL',
+    quant: 'Q4_K_M',
+    quantLabel: 'Q4_K_M',
+    sources: [{ source: 'huggingface', repoId: 'Test/Demo-VL-GGUF', revision: 'd'.repeat(40) }],
+    sizeBytes: options.files.reduce((sum, file) => sum + file.sizeBytes, 0),
+    ...options,
+  } as CatalogDownloadPlan
+}
+
+/** Minimal CatalogService stand-in: returns one fixed plan and resolves files to the mock CDN. */
+function planCatalog(plan: CatalogDownloadPlan, cdnBase: string): { catalog: CatalogService; requests: CatalogFile[] } {
+  const requests: CatalogFile[] = []
+  const catalog = {
+    async downloadPlan() {
+      return plan
+    },
+    resolveFileRequest(_plan: CatalogDownloadPlan, file: CatalogFile, _sourceIndex = 0) {
+      requests.push({ ...file })
+      return {
+        url: `${cdnBase}/cdn/${encodeURIComponent(file.path)}`,
+        headers: {},
+        source: 'huggingface',
+        repoId: plan.repoId,
+        revision: plan.revision,
+      }
+    },
+  } as unknown as CatalogService
+  return { catalog, requests }
+}
+
+test('repo download with mmproj: installs model + projector with roles, primaryFile, total size and image modality', async () => {
+  const COMMIT = 'd'.repeat(40)
+  const s1 = ggufBytes(64 * 1024, 101)
+  const s2 = ggufBytes(32 * 1024, 102)
+  const proj = ggufBytes(40 * 1024, 103)
+  const modelPath1 = 'Q4_K_M/Demo-VL-Q4_K_M-00001-of-00002.gguf'
+  const modelPath2 = 'Q4_K_M/Demo-VL-Q4_K_M-00002-of-00002.gguf'
+  const mmprojPath = 'mmproj-F16.gguf'
+  const state = newState({ [modelPath1]: s1, [modelPath2]: s2, [mmprojPath]: proj })
+  const cdn = await startCdn(state)
+  const plan = repoPlan({
+    files: [
+      { path: modelPath1, sizeBytes: s1.length, sha256: sha256(s1), role: 'model' },
+      { path: modelPath2, sizeBytes: s2.length, sha256: sha256(s2) },
+      { path: mmprojPath, sizeBytes: proj.length, sha256: sha256(proj), role: 'mmproj' },
+    ],
+  })
+  const { catalog, requests } = planCatalog(plan, cdn.base)
+  const h = await makeHarness()
+  const dm = new DownloadManager({ store: h.store, catalog, config: h.config })
+  try {
+    await dm.init()
+    const task = await dm.enqueue({ kind: 'repo', source: 'huggingface', repoId: 'Test/Demo-VL-GGUF', quant: 'Q4_K_M' })
+    const total = s1.length + s2.length + proj.length
+    assert.equal(task.filesTotal, 3, 'projector counts as one file')
+    assert.equal(task.totalBytes, total, 'task total includes the projector')
+    await dm.waitForIdle(15_000)
+    const done = dm.get(task.id)!
+    assert.equal(done.status, 'completed', `unexpected: ${done.error ?? ''}`)
+    assert.equal(done.filesDone, 3)
+    assert.equal(done.downloadedBytes, total)
+    assert.equal(done.totalBytes, total)
+
+    const installed = h.store.get(task.modelId)!
+    assert.ok(installed)
+    assert.equal(installed.files.length, 3)
+    assert.deepEqual(installed.files.map(file => file.role), ['model', 'model', 'mmproj'])
+    assert.deepEqual(installed.files.map(file => file.relativePath), [modelPath1, modelPath2, mmprojPath])
+    assert.equal(installed.primaryFile, installed.files[0]!.path)
+    assert.equal(installed.primaryFile.endsWith(path.join('Q4_K_M', 'Demo-VL-Q4_K_M-00001-of-00002.gguf')), true)
+    assert.equal(installed.sizeBytes, total)
+    assert.deepEqual(installed.inputModalities, ['text', 'image'])
+    assert.equal(installed.verified, true)
+    assert.equal(installed.managed, true)
+    assert.equal(installed.revision, COMMIT)
+    assert.equal(installed.files[0]!.sha256, sha256(s1))
+    assert.equal(installed.files[1]!.sha256, sha256(s2))
+    assert.equal(installed.files[2]!.sha256, sha256(proj), 'projector SHA-256 is verified and recorded')
+    assert.deepEqual(await readFile(installed.files[2]!.path), proj)
+    assert.deepEqual(await readFile(installed.primaryFile), s1)
+    assert.deepEqual(requests.map(file => file.role ?? 'model'), ['model', 'model', 'mmproj'], 'role reaches resolveFileRequest')
+    assert.equal(existsSync(path.join(h.dataDir, 'partial', task.id)), false)
+
+    // The pair survives a store reload.
+    const store2 = makeStore(h.dataDir)
+    await store2.load()
+    const reloaded = store2.get(task.modelId)!
+    assert.deepEqual(reloaded.files.map(file => file.role), ['model', 'model', 'mmproj'])
+    assert.deepEqual(reloaded.inputModalities, ['text', 'image'])
+    assert.equal(reloaded.primaryFile, installed.primaryFile)
+  } finally {
+    await dm.dispose()
+    await cdn.close()
+    await h.cleanup()
+  }
+})
+
+test('mmproj listed before the model: primaryFile still targets the model; URL downloads stay text-only', async () => {
+  const proj = ggufBytes(24 * 1024, 111)
+  const model = ggufBytes(48 * 1024, 112)
+  const direct = ggufBytes(20 * 1024, 113)
+  const state = newState({ 'mmproj-F16.gguf': proj, 'Vision-7B-Q4_K_M.gguf': model, 'direct.gguf': direct })
+  const cdn = await startCdn(state)
+  const plan = repoPlan({
+    name: 'Vision First',
+    quant: 'Q4_K_M',
+    sources: [{ source: 'huggingface', repoId: 'Test/Demo-VL-GGUF', revision: 'd'.repeat(40) }],
+    files: [
+      { path: 'mmproj-F16.gguf', sizeBytes: proj.length, sha256: sha256(proj), role: 'mmproj' },
+      { path: 'Vision-7B-Q4_K_M.gguf', sizeBytes: model.length, sha256: sha256(model), role: 'model' },
+    ],
+  })
+  const { catalog } = planCatalog(plan, cdn.base)
+  const h = await makeHarness()
+  const dm = new DownloadManager({ store: h.store, catalog, config: h.config })
+  try {
+    await dm.init()
+    const task = await dm.enqueue({ kind: 'repo', source: 'huggingface', repoId: 'Test/Demo-VL-GGUF', quant: 'Q4_K_M' })
+    await dm.waitForIdle(15_000)
+    assert.equal(dm.get(task.id)!.status, 'completed', dm.get(task.id)!.error ?? '')
+    const installed = h.store.get(task.modelId)!
+    assert.deepEqual(installed.files.map(file => file.role), ['mmproj', 'model'])
+    assert.equal(installed.primaryFile, installed.files[1]!.path, 'primaryFile must be the first role=model file, not index 0')
+    assert.equal(path.basename(installed.primaryFile), 'Vision-7B-Q4_K_M.gguf')
+    assert.equal(installed.sizeBytes, proj.length + model.length)
+    assert.deepEqual(installed.inputModalities, ['text', 'image'])
+    assert.equal(installed.verified, true)
+
+    // Single URL download: pure text, role model, text-only modality.
+    const urlTask = await dm.enqueue({ kind: 'url', url: `${cdn.base}/cdn/direct.gguf`, name: 'Direct GGUF', sha256: sha256(direct) })
+    await dm.waitForIdle(15_000)
+    assert.equal(dm.get(urlTask.id)!.status, 'completed', dm.get(urlTask.id)!.error ?? '')
+    const urlModel = h.store.get(urlTask.modelId)!
+    assert.equal(urlModel.files.length, 1)
+    assert.equal(urlModel.files[0]!.role, 'model')
+    assert.equal(urlModel.primaryFile, urlModel.files[0]!.path)
+    assert.deepEqual(urlModel.inputModalities, ['text'])
+    assert.equal(urlModel.verified, true)
+    assert.equal(urlModel.sizeBytes, direct.length)
+    assert.deepEqual(await readFile(urlModel.primaryFile), direct)
+  } finally {
+    await dm.dispose()
+    await cdn.close()
+    await h.cleanup()
+  }
+})
+
+test('restart + resume keep mmproj roles in the stored plan and finish the paired install', async () => {
+  const model = ggufBytes(320 * 1024, 121)
+  const proj = ggufBytes(64 * 1024, 122)
+  const modelPath = 'Q4_K_M/Demo-VL-Q4_K_M.gguf'
+  const mmprojPath = 'mmproj-F16.gguf'
+  const state = newState({ [modelPath]: model, [mmprojPath]: proj })
+  state.chunkSize = 16 * 1024
+  state.throttleMs = 12
+  const cdn = await startCdn(state)
+  const plan = repoPlan({
+    files: [
+      { path: modelPath, sizeBytes: model.length, sha256: sha256(model), role: 'model' },
+      { path: mmprojPath, sizeBytes: proj.length, sha256: sha256(proj), role: 'mmproj' },
+    ],
+  })
+  const { catalog } = planCatalog(plan, cdn.base)
+  const h = await makeHarness()
+  const downloadsFile = path.join(h.dataDir, 'downloads', 'downloads.json')
+  const dm1 = new DownloadManager({ store: h.store, catalog, config: h.config })
+  try {
+    await dm1.init()
+    const task = await dm1.enqueue({ kind: 'repo', source: 'huggingface', repoId: 'Test/Demo-VL-GGUF', quant: 'Q4_K_M' })
+    await waitFor(() => {
+      const current = dm1.get(task.id)
+      if (current !== undefined && (current.status === 'error' || current.status === 'completed')) {
+        throw new Error(`task ended before a mid-download snapshot: ${current.status} ${current.error ?? ''}`)
+      }
+      return current !== undefined && current.status === 'downloading' && current.downloadedBytes >= 96_000
+    }, 8000, 'mid-download progress')
+    await dm1.dispose()
+    assert.equal(dm1.get(task.id)!.status, 'paused')
+    const parked = JSON.parse(await readFile(downloadsFile, 'utf8'))
+    assert.equal(parked.tasks[0].plan.kind, 'repo')
+    assert.deepEqual(parked.tasks[0].plan.plan.files.map((file: CatalogFile) => file.role), ['model', 'mmproj'])
+    assert.equal(parked.tasks[0].plan.plan.sizeBytes, model.length + proj.length)
+
+    const store2 = makeStore(h.dataDir)
+    await store2.load()
+    const dm2 = new DownloadManager({ store: store2, catalog, config: h.config })
+    try {
+      await dm2.init()
+      // validateStoredPlan must keep the projector role across the reload.
+      const afterInit = JSON.parse(await readFile(downloadsFile, 'utf8'))
+      assert.deepEqual(afterInit.tasks[0].plan.plan.files.map((file: CatalogFile) => file.role), ['model', 'mmproj'])
+      assert.equal(dm2.get(task.id)!.status, 'paused')
+      const beforeResume = state.ranges.length
+      await dm2.action(task.id, 'resume')
+      await dm2.waitForIdle(15_000)
+      const done = dm2.get(task.id)!
+      assert.equal(done.status, 'completed', `unexpected: ${done.error ?? ''}`)
+      assert.equal(done.filesDone, 2)
+      assert.equal(done.downloadedBytes, model.length + proj.length)
+      const resumedRequests = state.ranges.slice(beforeResume)
+      assert.ok(resumedRequests.some(entry => entry.range !== null), 'resume should continue the interrupted model shard with Range')
+      const installed = store2.get(task.modelId)!
+      assert.ok(installed)
+      assert.deepEqual(installed.files.map(file => file.role), ['model', 'mmproj'])
+      assert.equal(installed.primaryFile, installed.files[0]!.path)
+      assert.equal(installed.sizeBytes, model.length + proj.length)
+      assert.deepEqual(installed.inputModalities, ['text', 'image'])
+      assert.equal(installed.verified, true)
+      assert.deepEqual(await readFile(installed.files[1]!.path), proj)
+      assert.deepEqual(await readFile(installed.primaryFile), model)
+    } finally {
+      await dm2.dispose()
+    }
+  } finally {
+    await dm1.dispose().catch(() => undefined)
+    await cdn.close()
+    await h.cleanup()
+  }
+})
+
+test('mmproj SHA-256 mismatch fails without installing; repairing the source and retrying installs the pair', async () => {
+  const model = ggufBytes(40 * 1024, 131)
+  const proj = ggufBytes(24 * 1024, 132)
+  const badProj = Buffer.from(proj)
+  badProj[badProj.length - 1] = badProj[badProj.length - 1]! ^ 0xff // same size, wrong digest
+  const modelPath = 'Q4_K_M/Demo-VL-Q4_K_M.gguf'
+  const mmprojPath = 'mmproj-F16.gguf'
+  const state = newState({ [modelPath]: model, [mmprojPath]: badProj })
+  const cdn = await startCdn(state)
+  const plan = repoPlan({
+    files: [
+      { path: modelPath, sizeBytes: model.length, sha256: sha256(model), role: 'model' },
+      { path: mmprojPath, sizeBytes: proj.length, sha256: sha256(proj), role: 'mmproj' },
+    ],
+  })
+  const { catalog } = planCatalog(plan, cdn.base)
+  const h = await makeHarness()
+  const dm = new DownloadManager({ store: h.store, catalog, config: h.config })
+  try {
+    await dm.init()
+    const task = await dm.enqueue({ kind: 'repo', source: 'huggingface', repoId: 'Test/Demo-VL-GGUF', quant: 'Q4_K_M' })
+    await dm.waitForIdle(15_000)
+    const failed = dm.get(task.id)!
+    assert.equal(failed.status, 'error')
+    assert.match(failed.error ?? '', /SHA-256 校验失败/)
+    assert.equal(h.store.get(task.modelId), undefined, 'no model may be registered when the projector fails verification')
+    assert.deepEqual(await readdir(path.join(h.dataDir, 'models')), [])
+    assert.equal(existsSync(path.join(h.dataDir, 'partial', task.id, '1.part')), false, 'corrupt projector partial is removed')
+    assert.equal(existsSync(path.join(h.dataDir, 'partial', task.id, '0.part')), true, 'valid model partial is kept for retry')
+    const persisted = JSON.parse(await readFile(path.join(h.dataDir, 'downloads', 'downloads.json'), 'utf8'))
+    assert.deepEqual(persisted.tasks[0].plan.plan.files.map((file: CatalogFile) => file.role), ['model', 'mmproj'])
+
+    // Repair the served projector (the pinned manifest digest never changed).
+    state.payloads.set(mmprojPath, proj)
+    await dm.action(task.id, 'retry')
+    await dm.waitForIdle(15_000)
+    const done = dm.get(task.id)!
+    assert.equal(done.status, 'completed', `unexpected: ${done.error ?? ''}`)
+    const installed = h.store.get(task.modelId)!
+    assert.deepEqual(installed.files.map(file => file.role), ['model', 'mmproj'])
+    assert.equal(installed.primaryFile, installed.files[0]!.path)
+    assert.equal(installed.files[1]!.sha256, sha256(proj))
+    assert.deepEqual(installed.inputModalities, ['text', 'image'])
+    assert.equal(installed.verified, true)
+  } finally {
+    await dm.dispose()
+    await cdn.close()
+    await h.cleanup()
+  }
+})
+
+test('enqueue rejects invalid roles, traversal through an mmproj path and plans without a model file', async () => {
+  const sha = 'b'.repeat(64)
+  const h = await makeHarness()
+  try {
+    const invalidRolePlan = repoPlan({
+      files: [
+        { path: 'model.gguf', sizeBytes: 100, sha256: sha, role: 'model' },
+        { path: 'mmproj-F16.gguf', sizeBytes: 100, sha256: sha, role: 'vision' as never },
+      ],
+    })
+    const traversalPlan = repoPlan({
+      files: [
+        { path: 'model.gguf', sizeBytes: 100, sha256: sha, role: 'model' },
+        { path: '../evil-mmproj.gguf', sizeBytes: 100, sha256: sha, role: 'mmproj' },
+      ],
+    })
+    const projectorOnlyPlan = repoPlan({
+      files: [{ path: 'mmproj-F16.gguf', sizeBytes: 100, sha256: sha, role: 'mmproj' }],
+    })
+    const cases: Array<{ label: string; plan: CatalogDownloadPlan; code: string; fragment: string }> = [
+      { label: 'invalid role', plan: invalidRolePlan, code: 'invalid_plan', fragment: '角色' },
+      { label: 'traversal mmproj path', plan: traversalPlan, code: 'invalid_plan', fragment: '不安全' },
+      { label: 'no model file', plan: projectorOnlyPlan, code: 'invalid_plan', fragment: '缺少主模型' },
+    ]
+    for (const entry of cases) {
+      const dm = new DownloadManager({ store: h.store, catalog: planCatalog(entry.plan, 'http://127.0.0.1:9').catalog, config: h.config })
+      try {
+        await dm.init()
+        await assert.rejects(
+          dm.enqueue({ kind: 'repo', source: 'huggingface', repoId: 'Test/Demo-VL-GGUF', quant: 'Q4_K_M' }),
+          expectDownloadError(entry.code, entry.fragment),
+          entry.label,
+        )
+        assert.equal(dm.list().length, 0, entry.label)
+      } finally {
+        await dm.dispose()
+      }
+    }
+    assert.deepEqual(await readdir(path.join(h.dataDir, 'models')), [])
+    assert.equal(existsSync(path.join(h.dataDir, 'evil-mmproj.gguf')), false)
+    assert.equal(existsSync(path.join(h.dataDir, '..', 'evil-mmproj.gguf')), false)
+
+    // A persisted plan whose file role was tampered with is dropped on restore.
+    const badStored = {
+      version: 1,
+      tasks: [{
+        id: 'bad-role-task-0001',
+        modelId: 'bad-role-model',
+        name: 'Bad Role',
+        source: 'huggingface',
+        totalBytes: 100,
+        downloadedBytes: 0,
+        status: 'paused',
+        phase: '已暂停',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        filesTotal: 1,
+        filesDone: 0,
+        plan: {
+          kind: 'repo',
+          plan: {
+            kind: 'repo',
+            source: 'huggingface',
+            repoId: 'Test/Bad-GGUF',
+            revision: 'a'.repeat(40),
+            name: 'Bad Role',
+            quant: 'Q4_K_M',
+            quantLabel: 'Q4_K_M',
+            files: [{ path: 'model.gguf', sizeBytes: 100, sha256: 'a'.repeat(64), role: 'vision' }],
+            sizeBytes: 100,
+            sources: [{ source: 'huggingface', repoId: 'Test/Bad-GGUF', revision: 'a'.repeat(40) }],
+          },
+        },
+      }],
+    }
+    await writeFile(path.join(h.dataDir, 'downloads', 'downloads.json'), JSON.stringify(badStored, null, 2), 'utf8')
+    const dm2 = new DownloadManager({ store: h.store, catalog: disabledCatalog(), config: h.config })
+    try {
+      await dm2.init()
+      assert.equal(dm2.list().length, 0, 'persisted plan with an invalid role must be rejected on restore')
+    } finally {
+      await dm2.dispose()
+    }
+  } finally {
+    await h.cleanup()
+  }
+})

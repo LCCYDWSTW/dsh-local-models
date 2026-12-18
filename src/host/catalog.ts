@@ -50,7 +50,7 @@ import {
   orderedCuratedSources,
   searchCurated,
 } from './catalog/curated.js'
-import { groupQuantVariants } from './catalog/quant.js'
+import { groupQuantVariants, inputModalitiesForVariants } from './catalog/quant.js'
 import { isCommitSha, isSafeRelativePath, isValidRepoId, normalizeRelativePath } from './catalog/paths.js'
 import type {
   CatalogDownloadPlan,
@@ -67,7 +67,7 @@ export { CatalogError, isCatalogError } from './catalog/errors.js'
 export { buildHfSearchUrl, hfFilesFromTree, mapHfSearchItem } from './catalog/hf.js'
 export { buildMsSearchUrl, mapMsSearchItem, msFilesFromListing } from './catalog/ms.js'
 export { curatedVariants, findCuratedEntry, findCuratedVariant, searchCurated } from './catalog/curated.js'
-export { groupQuantVariants, parseGgufPath, extractQuantToken, isAuxiliaryGgufPath, pickRecommendedVariant, guessParams, formatParamCount, displayModelName, PREFERRED_QUANTS } from './catalog/quant.js'
+export { groupQuantVariants, parseGgufPath, extractQuantToken, isAuxiliaryGgufPath, pickRecommendedVariant, guessParams, formatParamCount, displayModelName, PREFERRED_QUANTS, isProjectorGgufPath, parseProjectorPath, chooseProjectorForVariant, PROJECTOR_QUANT_PREFERENCE, variantHasProjector, variantsHaveProjector, inputModalitiesForVariants } from './catalog/quant.js'
 export { isSafeRelativePath, normalizeRelativePath } from './catalog/paths.js'
 export { CURATED_GENERATED_AT }
 export type { CatalogDownloadPlan, CatalogServiceOptions, CatalogTokens, RepoDownloadRequest, RepoFile, RepoSourceRef, ResolvedFileRequest, UpstreamSource } from './catalog/types.js'
@@ -118,6 +118,7 @@ function cloneCatalogFile(file: CatalogFile): CatalogFile {
     path: file.path,
     sizeBytes: file.sizeBytes,
     ...(file.sha256 ? { sha256: file.sha256 } : {}),
+    ...(file.role === 'mmproj' || file.role === 'model' ? { role: file.role } : {}),
   }
 }
 
@@ -335,7 +336,7 @@ export class CatalogService {
       items: mapped.slice(start, start + limit),
       page,
       hasMore: raw.length >= fetchLimit,
-      note: '实时搜索 Hugging Face（按下载量排序）；已过滤 gated/私有仓库与非文本生成模型（音频、图像生成等）。量化版本与 SHA-256 请在详情中选择。',
+      note: '实时搜索 Hugging Face（按下载量排序）；已过滤 gated/私有仓库、音频与纯图像生成模型，支持文字对话与带 mmproj 的视觉 GGUF 仓库。量化版本、视觉投影与 SHA-256 请在详情中选择。',
     }
     this.cacheSet(cacheKey, result)
     return result
@@ -369,8 +370,8 @@ export class CatalogService {
       page,
       hasMore,
       note: total !== undefined && total > MS_MAX_RESULTS
-        ? `实时搜索 ModelScope（按下载量排序，仅公开仓库）；共 ${total} 条匹配，受接口限制仅能翻到前 ${MS_MAX_RESULTS} 条。量化版本与 SHA-256 请在详情中选择。`
-        : '实时搜索 ModelScope（按下载量排序，仅公开仓库）；量化版本与 SHA-256 请在详情中选择。',
+        ? `实时搜索 ModelScope（按下载量排序，仅公开仓库）；已过滤 gated/私有、音频等不支持的任务，支持文字与视觉 GGUF 仓库。共 ${total} 条匹配，受接口限制仅能翻到前 ${MS_MAX_RESULTS} 条。量化版本与 SHA-256 请在详情中选择。`
+        : '实时搜索 ModelScope（按下载量排序，仅公开仓库）；已过滤 gated/私有、音频等不支持的任务，支持文字与视觉 GGUF 仓库。量化版本与 SHA-256 请在详情中选择。',
     }
     this.cacheSet(cacheKey, result)
     return result
@@ -437,17 +438,23 @@ export class CatalogService {
     const files = dedupeFiles(hfFilesFromTree(entries))
     const model = hfModelFromDetail(raw, this.hfEndpoint)
     if (model === undefined) {
-      throw new CatalogError('invalid_request', '该 Hugging Face 仓库不是受支持的文本生成模型（首版仅支持 text-generation / text2text-generation / conversational 的 GGUF 仓库）。')
+      throw new CatalogError('invalid_request', '该 Hugging Face 仓库不是受支持的文本或视觉对话模型（支持 text-generation / text2text-generation / conversational，以及带 GGUF 的 image-text-to-text / visual-question-answering 仓库）。')
     }
-    const pinnedModel: CatalogModel = { ...model, revision: rev, source: 'huggingface', curated: false }
     const variants = groupQuantVariants(files)
+    const pinnedModel: CatalogModel = {
+      ...model,
+      revision: rev,
+      source: 'huggingface',
+      curated: false,
+      inputModalities: inputModalitiesForVariants(variants),
+    }
     const detail: RepoDetail = {
       model: pinnedModel,
       revision: rev,
       variants,
       pageUrl,
       note: variants.length > 0
-        ? `已锁定 Hugging Face 提交 ${rev.slice(0, 10)}…；分片文件按整组下载并校验 SHA-256，mmproj/MTP 等辅助文件不在此列出。`
+        ? `已锁定 Hugging Face 提交 ${rev.slice(0, 10)}…；分片文件按整组下载并校验 SHA-256；mmproj 视觉投影会配对到对应量化变体（含在大小内），MTP/dflash 等辅助文件不在此列出。`
         : '该仓库中没有解析出可用的 GGUF 量化文件（需要带有量化标签的 .gguf 文件及大小信息）。',
     }
     this.cacheSet(cacheKey, detail)
@@ -522,17 +529,23 @@ export class CatalogService {
     const files = dedupeFiles(msFilesFromListing(rawFiles))
     const model = msModelFromDetail(detailRaw, this.msEndpoint)
     if (model === undefined) {
-      throw new CatalogError('invalid_request', '该 ModelScope 仓库不是受支持的文本生成模型（首版仅支持 text-generation 类 GGUF 仓库）。')
+      throw new CatalogError('invalid_request', '该 ModelScope 仓库不是受支持的文本或视觉对话模型（支持 text-generation 等文本任务，以及带 GGUF 的 image-text-to-text / visual-question-answering 视觉任务）。')
     }
-    const pinnedModel: CatalogModel = { ...model, revision: rev, source: 'modelscope', curated: false }
     const variants = groupQuantVariants(files)
+    const pinnedModel: CatalogModel = {
+      ...model,
+      revision: rev,
+      source: 'modelscope',
+      curated: false,
+      inputModalities: inputModalitiesForVariants(variants),
+    }
     const detail: RepoDetail = {
       model: pinnedModel,
       revision: rev,
       variants,
       pageUrl,
       note: variants.length > 0
-        ? `已锁定 ModelScope 提交 ${rev.slice(0, 10)}…；文件列表中的 SHA-256 由源提供，下载时逐个校验，分片按整组处理。`
+        ? `已锁定 ModelScope 提交 ${rev.slice(0, 10)}…；文件列表中的 SHA-256 由源提供，下载时逐个校验，分片按整组处理；mmproj 视觉投影会配对到对应量化变体（含在大小内）。`
         : '该仓库中没有解析出可用的 GGUF 量化文件（需要带有量化标签的 .gguf 文件及大小信息）。',
     }
     this.cacheSet(cacheKey, detail)

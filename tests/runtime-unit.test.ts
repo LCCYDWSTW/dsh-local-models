@@ -110,6 +110,32 @@ test('buildModelsPreset output is deterministic and context defaults sanely', ()
   assert.ok(preset.indexOf('[a]') < preset.indexOf('[b]'))
 })
 
+test('buildModelsPreset pairs a vision projector path (spaces + Chinese) and omits it for text-only models', () => {
+  const dir = path.join(tmpdir(), '视觉 模型 dir')
+  const modelPath = path.join(dir, 'SmolVLM-Q8_0.gguf')
+  const mmprojPath = path.join(dir, 'mmproj-SmolVLM-f16.gguf')
+  const vision = makeModel({
+    id: 'vision-test',
+    primaryFile: modelPath,
+    files: [
+      { role: 'model', path: modelPath, sizeBytes: 100 },
+      { role: 'mmproj', path: mmprojPath, sizeBytes: 50 },
+    ],
+    contextWindow: 4096,
+  })
+  const textOnly = makeModel({ id: 'text-test', primaryFile: path.join(dir, 'text.gguf'), contextWindow: 8192 })
+  const preset = buildModelsPreset([vision, textOnly])
+  const visionSection = preset.slice(preset.indexOf('[vision-test]'), preset.indexOf('[text-test]'))
+  const textSection = preset.slice(preset.indexOf('[text-test]'))
+  assert.ok(visionSection.includes(`mmproj = ${path.resolve(mmprojPath).replace(/\\/g, '/')}`))
+  assert.ok(visionSection.includes('ctx-size = 4096'))
+  assert.equal(visionSection.includes('ctx-size = 8192'), false)
+  assert.equal(textSection.includes('mmproj ='), false)
+  assert.equal(textSection.includes('ctx-size = 8192'), true)
+  // The projector must never be written as a top-level model entry of its own.
+  assert.equal(preset.includes('[mmproj'), false)
+})
+
 test('parseVersionOutput handles llama.cpp --version text', () => {
   const observed = 'version: 1.1.0-dev (build 12823, commit 3ab385146)\nbuilt with Clang 22.1.8 for Windows x86_64\n'
   assert.deepEqual(parseVersionOutput(observed), { version: '1.1.0-dev', build: '12823' })

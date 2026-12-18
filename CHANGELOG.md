@@ -3,6 +3,100 @@
 All notable changes to `dsh-local-models` are documented here. Versions follow
 [Semantic Versioning](https://semver.org/); the release tag is `v<version>`.
 
+## 1.1.0 — 2026-12-18
+
+Local vision GGUF support. Installation, the `local-models` provider route,
+llama-server behaviour and the conditional compaction bridge are unchanged;
+existing models do not need to be downloaded again.
+
+### Added
+
+- **Local vision GGUF models** — a GGUF model paired with a vision projector
+  (`mmproj`) can be downloaded or imported, started and used for image
+  recognition in a normal DSH conversation. Vision models advertise
+  `inputModalities: ['text', 'image']`; the adapter reads retained user images
+  through DSH's attachment service (`readImageRequest`, longest side ≤ 1280 px,
+  ≤ 1280×1280 pixels, 4 MiB hard / 3 MiB target), converts them to
+  `image_url` data URLs and sends them only to the loopback llama-server.
+  Text-only models keep the previous placeholder behaviour.
+- **Two curated vision models (curated 8 → 10)** — `Qwen2.5-VL-3B-Instruct`
+  (recommended Q4_K_M + `mmproj-Qwen2.5-VL-3B-Instruct-Q8_0.gguf`, 2.77 GB
+  total) and `SmolVLM-256M-Instruct` (recommended Q8_0 + `mmproj-SmolVLM-256M-Instruct-Q8_0.gguf`,
+  ≈266 MiB total), both from `ggml-org`, pinned on Hugging Face and ModelScope
+  with matching files, sizes and SHA-256. Vision sizes include the paired
+  projector.
+- **Vision-aware catalog** — Hugging Face / ModelScope search accepts GGUF
+  text and vision repositories (`image-text-to-text`,
+  `visual-question-answering`); results and details carry a **Vision** badge
+  and image-input description, and quantization rows say when a
+  vision projector is included. For each variant one `mmproj` is auto-paired
+  (same quant first, then `Q8_0 → F16 → BF16 → other known quants`), recorded
+  as `role: 'mmproj'`, listed in the note and counted in the size.
+- **Multi-file downloads** — a vision variant's plan includes the paired
+  `mmproj`; both files use the existing queue, Range resume, size + SHA-256 +
+  `GGUF` header checks and atomic install. `InstalledModel.files` records
+  `{role:'model'}` and `{role:'mmproj'}`, `primaryFile` stays the main model,
+  and `sizeBytes` is the total.
+- **Local import with a projector** — Add model → local import now takes an
+  optional vision projector (`mmproj`) absolute path alongside the main
+  `.gguf`. Both files are validated (absolute, exists, `.gguf`, GGUF header;
+  main must not be a projector, projector name must contain `mmproj` or
+  `projector`), recorded by reference without copying, and conflicting main
+  models or already-used projectors are rejected (no silent upgrade).
+- **Vision UI** — a small **Vision** (视觉) badge on vision catalog results,
+  details and installed models; "includes vision projector" hints; an
+  optional mmproj path field in Add model. Text-only models get no extra
+  badge; no local paths are shown.
+- **Optional real vision integration test** (`tests/vision.test.ts`, gated by
+  `DSH_LOCAL_MODELS_TEST_VISION_GGUF` and
+  `DSH_LOCAL_MODELS_TEST_VISION_MMPROJ`): DSH adapter → attachment reader →
+  real llama-server with a paired projector → image answers, using
+  `tests/fixtures/vision-red-42.png`.
+- Documentation: vision support across both READMEs, architecture, development
+  guide, security policy, contribution guide and issue/PR templates.
+
+### Changed
+
+- Curated catalog grew from 8 to 10 entries (eight text + two vision);
+  three entries are now under 1 GB at the recommended quantization.
+- Contract additions: `CatalogFile.role?`, `CatalogModel.inputModalities?`,
+  `InstalledModel.inputModalities?`, `ImportRequest.mmprojPath?`. Older
+  `models.json` entries without `inputModalities` remain text-only.
+- `mmproj` files are no longer "skipped auxiliary files": they are paired,
+  verified and passed to llama-server through the generated `models.ini`
+  (`mmproj = …`) when present. MTP / `dflash` and other non-projector
+  auxiliary files are still skipped. Direct-link downloads remain
+  single-file and cannot attach a projector.
+- Tests: **165/165 pass** with all optional real models configured (text
+  runtime integration + SmolVLM vision integration). Without test models
+  (CI default): **163 passed + 2 skipped**.
+
+### Verified
+
+- Windows 11 x64 + RTX 4060 8 GB laptop, DSH Desktop 0.3.0-rc.3, build
+  **b12823**: `SmolVLM-256M-Instruct-Q8_0.gguf` +
+  `mmproj-SmolVLM-256M-Instruct-Q8_0.gguf`, loaded through the real preset
+  (`mmproj = …`) and `/v1/chat/completions`. A red-background image showing
+  **42** was answered "42" and "Red"; plain text still worked. About 393 MiB
+  VRAM after load, returning to ~10 MiB after unload (Windows Task Manager).
+- `Qwen2.5-VL-3B-Instruct` is metadata/file-pinned on both hubs in the same
+  format but was **not** image-tested on real hardware this round.
+- Build **b13146** remains install + `--version` verified; macOS/Linux remain
+  without real end-to-end runs.
+
+### Limitations
+
+- Vision requires GGUF architectures supported by llama.cpp and a compatible
+  paired `mmproj`; the plugin does not validate architecture compatibility up
+  front. A missing projector fails file validation, a mismatched projector
+  surfaces as a llama-server load diagnostic. One projector is auto-selected
+  per variant (no manual picker); a projector cannot be loaded alone.
+- Video/audio input, image editing or generation, training and third-party
+  runtimes remain out of scope. Vision requests must fit image tokens into the
+  context window; VRAM/RAM grows with model + projector + context. Image
+  requests need DSH's attachment service (`readImageRequest`); without it,
+  image-bearing vision requests fail with a clear `UNSUPPORTED_CONTENT` error.
+
 ## 1.0.1 — 2026-12-18
 
 Model library filter and source-clarity update. Installation, the managed

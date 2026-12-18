@@ -6,5 +6,9 @@ export interface ImportOutcome {
     usedContextWindow: number;
     nativeContextLength?: number;
 }
-/** Validate and register a local `.gguf` path. External files are never deleted. */
+/**
+ * Validate and register a local `.gguf` path, optionally paired with a local
+ * GGUF vision projector. External files are recorded by absolute path and are
+ * never copied, moved or deleted.
+ */
 export declare function importLocalGguf(store: ModelStore, config: ResolvedConfig, request: ImportRequest): Promise<ImportOutcome>;

@@ -27,6 +27,8 @@ import {
   mapDshMessages,
   mapTools,
   stripSystemReminders,
+  type AttachmentStoreLike,
+  type ImageRequestTargetLike,
 } from '../src/host/history.js'
 import { SseParser, readSse } from '../src/host/sse.js'
 import type { RuntimeAccess } from '../src/host/runtime-contract.js'
@@ -1025,4 +1027,325 @@ test('LocalModelsAdapter rejects a missing installed model with an error finish'
   assert.equal(finish.reason.kind, 'error')
   if (finish.reason.kind === 'error') assert.equal(finish.reason.failure.code, 'UNKNOWN_MODEL')
   assert.equal(runtimeCalls, 0)
+})
+
+// ---------------------------------------------------------------------------
+// Vision-model adapter path
+// ---------------------------------------------------------------------------
+
+const VISION_IMAGE_REF = {
+  attachmentId: 'sha256:img1',
+  mediaType: 'image/png',
+  bytes: 4,
+  width: 3200,
+  height: 1600,
+}
+const VISION_PROJECTOR_FILES = [
+  { role: 'model' as const, path: 'C:\\models\\vision.gguf', sizeBytes: 1024 },
+  { role: 'mmproj' as const, path: 'C:\\models\\mmproj.gguf', sizeBytes: 512 },
+]
+
+function visionModel(overrides: Partial<InstalledModel> & Pick<InstalledModel, 'id' | 'name'>): InstalledModel {
+  return model({
+    mode: 'light',
+    files: VISION_PROJECTOR_FILES,
+    inputModalities: ['text', 'image'],
+    ...overrides,
+  })
+}
+
+function imageBlock(ref: Record<string, unknown>, offloaded = false): Record<string, unknown> {
+  return { type: 'image', attachment: ref, ...(offloaded ? { offloaded: true } : {}) }
+}
+
+function userBlocks(content: Array<Record<string, unknown>>, kind?: string): RequestMessage {
+  const base: Record<string, unknown> = { id: 'u-blocks', role: 'user', content }
+  if (kind !== undefined) base.source = { kind }
+  return base as unknown as RequestMessage
+}
+
+function completionSse(content: string): string {
+  return [
+    `data: ${JSON.stringify({ id: 'cmpl-v', object: 'chat.completion.chunk', choices: [{ index: 0, delta: { role: 'assistant', content }, finish_reason: null }] })}\n\n`,
+    `data: ${JSON.stringify({ id: 'cmpl-v', object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 } })}\n\n`,
+    'data: [DONE]\n\n',
+  ].join('')
+}
+
+interface RecordedFetchCall {
+  url: string
+  headers: Record<string, string>
+  body: Record<string, unknown>
+}
+
+function recordingFetch(responseText: string): { fetch: typeof globalThis.fetch; calls: RecordedFetchCall[] } {
+  const calls: RecordedFetchCall[] = []
+  const fetchImpl = async (input: unknown, init?: { headers?: unknown; body?: unknown }): Promise<Response> => {
+    const url = typeof input === 'string'
+      ? input
+      : input instanceof URL
+        ? input.href
+        : String((input as { url?: unknown }).url ?? input)
+    const headers: Record<string, string> = {}
+    new Headers(init?.headers as HeadersInit | undefined).forEach((value, key) => { headers[key] = value })
+    const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+    calls.push({ url, headers, body })
+    return new Response(responseText, {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream; charset=utf-8' },
+    })
+  }
+  // Browser-like DOM types may not exist in the test compiler config; runtime is Node 24.
+  return { fetch: fetchImpl as unknown as typeof globalThis.fetch, calls }
+}
+
+test('LocalModelsAdapter advertises text+image modalities for vision models and text-only for the rest', async () => {
+  const explicit = visionModel({ id: 'vl-explicit', name: 'VL Explicit' })
+  const legacy = model({
+    id: 'vl-legacy',
+    name: 'VL Legacy',
+    files: VISION_PROJECTOR_FILES,
+  })
+  const explicitTextWithProjector = model({
+    id: 'text-with-projector',
+    name: 'Text With Projector',
+    inputModalities: ['text'],
+    files: VISION_PROJECTOR_FILES,
+  })
+  let runtimeCalls = 0
+  let fetchCalls = 0
+  const adapter = new LocalModelsAdapter({
+    providerName: '本地模型',
+    runtime: {
+      ensureModelLoaded: async () => {
+        runtimeCalls += 1
+        throw new Error('metadata must not load models')
+      },
+    },
+    models: modelSource([explicit, legacy, LIGHT_MODEL, explicitTextWithProjector]),
+    lightSystemPrompt: 'short',
+    fetch: (async () => {
+      fetchCalls += 1
+      throw new Error('metadata must not fetch')
+    }) as unknown as typeof globalThis.fetch,
+  })
+
+  const listed = await adapter.listModels('local-models')
+  assert.deepEqual(
+    listed.map(entry => [entry.id, entry.inputModalities]),
+    [
+      ['vl-explicit', ['text', 'image']],
+      ['vl-legacy', ['text', 'image']],
+      [LIGHT_MODEL.id, ['text']],
+      ['text-with-projector', ['text']],
+    ],
+  )
+  for (const [id, expected] of [
+    ['vl-explicit', ['text', 'image']],
+    ['vl-legacy', ['text', 'image']],
+    [LIGHT_MODEL.id, ['text']],
+    ['text-with-projector', ['text']],
+  ] as const) {
+    const resolved = await adapter.resolveModel('local-models', id)
+    assert.deepEqual(resolved.inputModalities, expected)
+  }
+  await assert.rejects(
+    async () => adapter.resolveModel('local-models', 'missing'),
+    (error: unknown) => error instanceof LlmError && error.code === 'UNKNOWN_MODEL',
+  )
+  assert.equal(runtimeCalls, 0)
+  assert.equal(fetchCalls, 0)
+})
+
+test('LocalModelsAdapter reads a vision user image through attachments and sends an image_url data URL', async () => {
+  const vision = visionModel({ id: 'vl-light', name: 'VL Light' })
+  const reads: Array<{ ref: unknown; target: ImageRequestTargetLike; signal: AbortSignal | undefined }> = []
+  const store: AttachmentStoreLike = {
+    async readImageRequest(ref, target, signal) {
+      reads.push({ ref: { ...ref }, target: { ...target }, signal })
+      return { data: new Uint8Array([1, 2, 3, 4]), mediaType: 'image/jpeg', bytes: 4, width: target.width, height: target.height }
+    },
+  }
+  const { fetch, calls } = recordingFetch(completionSse('看到图了'))
+  let ensured: { id: string; signal: AbortSignal | undefined } | undefined
+  const adapter = new LocalModelsAdapter({
+    providerName: '本地模型',
+    runtime: {
+      ensureModelLoaded: async (modelId, signal) => {
+        ensured = { id: modelId, signal }
+        return { baseUrl: 'http://127.0.0.1:9/v1', apiKey: 'vision-key' }
+      },
+    },
+    models: modelSource([vision]),
+    lightSystemPrompt: '轻聊提示',
+    resolveAttachments: () => store,
+    fetch,
+  })
+  const controller = new AbortController()
+  const chunks = await collectChunks(adapter.stream(generateOptions({
+    model: 'vl-light',
+    messages: [userBlocks([textBlock('看图：'), imageBlock(VISION_IMAGE_REF)], 'user')],
+    signal: controller.signal,
+  })))
+
+  assert.equal(ensured?.id, 'vl-light')
+  assert.ok(ensured?.signal instanceof AbortSignal)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0]!.url, 'http://127.0.0.1:9/v1/chat/completions')
+  assert.equal(calls[0]!.headers.authorization, 'Bearer vision-key')
+  assert.match(calls[0]!.headers['user-agent'], /^deepseek-harness\//)
+  assert.match(calls[0]!.headers['content-type'], /^application\/json/)
+  assert.deepEqual(calls[0]!.body, {
+    model: 'vl-light',
+    messages: [
+      { role: 'system', content: '轻聊提示' },
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: '看图：' },
+          { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,AQIDBA==' } },
+        ],
+      },
+    ],
+    stream: true,
+    stream_options: { include_usage: true },
+    max_tokens: 1024,
+  })
+  assert.equal('tools' in calls[0]!.body, false)
+  assert.equal(calls[0]!.headers.authorization, 'Bearer vision-key')
+
+  assert.equal(reads.length, 1)
+  assert.deepEqual(reads[0]!.ref, VISION_IMAGE_REF)
+  assert.deepEqual(reads[0]!.target, {
+    width: 1280,
+    height: 640,
+    maxImageBytes: 4 * 1024 * 1024,
+    imageTargetBytes: 3 * 1024 * 1024,
+  })
+  assert.equal(reads[0]!.signal, ensured?.signal, 'the request signal reaches readImageRequest')
+  // The adapter's scoped signal is aborted in its finally after the stream settles.
+  assert.equal(reads[0]!.signal?.aborted, true)
+
+  assert.deepEqual(chunks, [
+    { type: 'block-start', index: 0, blockType: 'text' },
+    { type: 'text-delta', index: 0, text: '看到图了' },
+    { type: 'block-end', index: 0, block: { type: 'text', text: '看到图了' } },
+    { type: 'usage', usage: { inputTokens: 10, outputTokens: 2, totalTokens: 12 } },
+    { type: 'finish', reason: { kind: 'stop' } },
+  ])
+  assertWellFormed(chunks)
+})
+
+test('LocalModelsAdapter reports a clear failure finish for vision images when attachments are unavailable', async () => {
+  const vision = visionModel({ id: 'vl-missing', name: 'VL Missing' })
+  let fetchCalls = 0
+  const options = generateOptions({
+    model: 'vl-missing',
+    messages: [userBlocks([textBlock('描述'), imageBlock(VISION_IMAGE_REF)], 'user')],
+  })
+  for (const resolveAttachments of [undefined, () => undefined]) {
+    const adapter = new LocalModelsAdapter({
+      providerName: '本地模型',
+      runtime: {
+        ensureModelLoaded: async () => ({ baseUrl: 'http://127.0.0.1:9', apiKey: 'k' }),
+      },
+      models: modelSource([vision]),
+      lightSystemPrompt: 'short',
+      ...(resolveAttachments === undefined ? {} : { resolveAttachments }),
+      fetch: (async () => {
+        fetchCalls += 1
+        throw new Error('must not fetch when attachments are unavailable')
+      }) as unknown as typeof globalThis.fetch,
+    })
+    const chunks = await collectChunks(adapter.stream(options))
+    assert.equal(chunks.length, 1)
+    const finish = finishOf(chunks)
+    assert.equal(finish.reason.kind, 'error')
+    if (finish.reason.kind === 'error') {
+      assert.equal(finish.reason.failure.code, 'UNSUPPORTED_CONTENT')
+      assert.match(finish.reason.failure.message, /attachments service is not available/)
+      assert.match(finish.reason.failure.message, /vision model/)
+    }
+    assertWellFormed(chunks)
+  }
+  assert.equal(fetchCalls, 0)
+})
+
+test('LocalModelsAdapter turns an attachment read failure into a clear error finish without fetching', async () => {
+  const vision = visionModel({ id: 'vl-broken', name: 'VL Broken' })
+  let fetchCalls = 0
+  const adapter = new LocalModelsAdapter({
+    providerName: '本地模型',
+    runtime: {
+      ensureModelLoaded: async () => ({ baseUrl: 'http://127.0.0.1:9', apiKey: 'k' }),
+    },
+    models: modelSource([vision]),
+    lightSystemPrompt: 'short',
+    resolveAttachments: () => ({
+      async readImageRequest() {
+        throw new Error('image file vanished from cache')
+      },
+    }),
+    fetch: (async () => {
+      fetchCalls += 1
+      throw new Error('must not fetch when the image read fails')
+    }) as unknown as typeof globalThis.fetch,
+  })
+  const chunks = await collectChunks(adapter.stream(generateOptions({
+    model: 'vl-broken',
+    messages: [userBlocks([imageBlock(VISION_IMAGE_REF)], 'user')],
+  })))
+  assert.equal(chunks.length, 1)
+  const finish = finishOf(chunks)
+  assert.equal(finish.reason.kind, 'error')
+  if (finish.reason.kind === 'error') {
+    assert.equal(finish.reason.failure.code, 'UNSUPPORTED_CONTENT')
+    assert.match(finish.reason.failure.message, /failed to read image attachment "sha256:img1".*image file vanished from cache/)
+  }
+  assert.equal(fetchCalls, 0)
+  assertWellFormed(chunks)
+})
+
+test('LocalModelsAdapter aborts a pending vision image read and reports an aborted finish', async () => {
+  const vision = visionModel({ id: 'vl-abort', name: 'VL Abort' })
+  const started = Promise.withResolvers<void>()
+  const controller = new AbortController()
+  let fetchCalls = 0
+  const adapter = new LocalModelsAdapter({
+    providerName: '本地模型',
+    runtime: {
+      ensureModelLoaded: async () => ({ baseUrl: 'http://127.0.0.1:9', apiKey: 'k' }),
+    },
+    models: modelSource([vision]),
+    lightSystemPrompt: 'short',
+    resolveAttachments: () => ({
+      readImageRequest(_ref, _target, signal) {
+        started.resolve()
+        return new Promise((_, reject) => {
+          signal?.addEventListener('abort', () => reject(signal.reason ?? new Error('aborted')), { once: true })
+        })
+      },
+    }),
+    fetch: (async () => {
+      fetchCalls += 1
+      throw new Error('must not fetch after the image read is aborted')
+    }) as unknown as typeof globalThis.fetch,
+  })
+  const consuming = collectChunks(adapter.stream(generateOptions({
+    model: 'vl-abort',
+    messages: [userBlocks([imageBlock(VISION_IMAGE_REF)], 'user')],
+    signal: controller.signal,
+  })))
+  await withTimeout(started.promise)
+  controller.abort(new Error('user cancelled the image read'))
+  const chunks = await withTimeout(consuming)
+  assert.equal(chunks.length, 1)
+  const finish = finishOf(chunks)
+  assert.equal(finish.reason.kind, 'aborted')
+  if (finish.reason.kind === 'aborted') {
+    assert.equal(finish.reason.failure.code, 'ABORTED')
+    assert.match(finish.reason.failure.message, /user cancelled the image read/)
+  }
+  assert.equal(fetchCalls, 0)
+  assertWellFormed(chunks)
 })

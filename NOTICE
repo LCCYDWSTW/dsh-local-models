@@ -7,11 +7,13 @@ ModelScope, the llama.cpp project, or any model publisher. Names of model
 families and services are used only to identify them; all trademarks remain
 the property of their respective owners.
 
-No model weights are distributed in this repository or in its npm package.
-Models are downloaded directly from Hugging Face or ModelScope only when a
-user chooses to download one, and remain governed by their own licenses and
-acceptable-use terms. Gated models require the user to accept those terms on
-the source site; this plugin does not accept them on the user's behalf.
+No model weights or vision projectors (`mmproj`) are distributed in this
+repository or in its npm package. Models are downloaded directly from Hugging
+Face or ModelScope only when a user chooses to download one, and remain
+governed by their own licenses and acceptable-use terms. A paired projector
+from the same repository is downloaded with a vision model. Gated models
+require the user to accept those terms on the source site; this plugin does
+not accept them on the user's behalf.
 
 Host application
 ----------------

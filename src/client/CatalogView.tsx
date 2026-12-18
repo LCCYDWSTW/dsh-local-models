@@ -16,6 +16,7 @@ import {
   isAbortError,
   isGatedError,
   isHttpUrl,
+  isVisionCatalog,
   SEARCH_DEBOUNCE_MS,
   SOURCES,
   uniqueVendors,
@@ -27,6 +28,7 @@ import {
   IconArrowLeft,
   IconArrowRight,
   IconDownload,
+  IconEye,
   IconInfo,
   IconLock,
   IconSearch,
@@ -89,6 +91,13 @@ function ResultCard({ item, t, onOpen }: { item: CatalogModel; t: Translate; onO
         {item.vendor !== undefined && item.vendor.length > 0
           ? <span className="lm-badge lm-badgeBrand">{item.vendor}</span>
           : null}
+        {isVisionCatalog(item)
+          ? (
+            <span className="lm-badge lm-badgeVision" title={t('catalog.visionHint')}>
+              <IconEye size={11} />{t('catalog.visionBadge')}
+            </span>
+          )
+          : null}
         {item.params !== undefined && item.params.length > 0
           ? <span className="lm-metaChip" title={t('catalog.detail.params')}>{item.params}</span>
           : null}
@@ -136,6 +145,7 @@ export function DetailHeader({ detail, t }: { detail: RepoDetail; t: Translate }
   const updated = formatDate(model.updatedAt)
   const safePageUrl = pageUrl !== undefined && isHttpUrl(pageUrl) ? pageUrl : undefined
   const safeLicenseUrl = licenseUrl !== undefined && isHttpUrl(licenseUrl) ? licenseUrl : undefined
+  const vision = isVisionCatalog(model)
   return (
     <div className="lm-detailCard">
       <h3 className="lm-detailTitle">{title}</h3>
@@ -148,6 +158,13 @@ export function DetailHeader({ detail, t }: { detail: RepoDetail; t: Translate }
       <div className="lm-detailMeta">
         {model.vendor !== undefined && model.vendor.length > 0
           ? <span className="lm-badge lm-badgeBrand">{model.vendor}</span>
+          : null}
+        {vision
+          ? (
+            <span className="lm-badge lm-badgeVision" title={t('catalog.visionHint')}>
+              <IconEye size={11} />{t('catalog.visionBadge')}
+            </span>
+          )
           : null}
         {model.params !== undefined && model.params.length > 0
           ? <span className="lm-metaChip" title={t('catalog.detail.params')}>{model.params}</span>
@@ -171,6 +188,14 @@ export function DetailHeader({ detail, t }: { detail: RepoDetail; t: Translate }
           ? <span className="lm-metaStat">{t('catalog.detail.updated', { date: updated })}</span>
           : null}
       </div>
+      {vision
+        ? (
+          <p className="lm-visionLine">
+            <span className="lm-visionIcon" aria-hidden="true"><IconEye size={13} /></span>
+            <span>{t('catalog.detail.visionLine')}</span>
+          </p>
+        )
+        : null}
       {tags.length > 0
         ? <div className="lm-tagRow">{tags.map(tag => <span className="lm-tag" key={tag}>{tag}</span>)}</div>
         : null}

@@ -62,6 +62,7 @@ A maintainer reviews the diff and the test evidence. Small, well-tested, clearly
 - Runtime and downloader operations must be safe under concurrency and cancellation. Use the existing serial queues/AbortControllers; never leave a partially extracted runtime or an unverified model visible to the store.
 - Any file path derived from a plan, archive or request must be normalized and checked (`isSafeRelativePath`, confinement under `modelsDir`/`runtimeDir`). Archive handling needs traversal/symlink tests.
 - Preserve the security properties listed in [SECURITY.md](SECURITY.md): no repository scripts executed, tokens only to first-party origins, per-hop redirect checks, checksum/size verification before extraction or install, no unauthenticated listener, router key never logged/exposed.
+- Vision/image input must stay local and bounded: read images only through DSH's `attachments` service (`readImageRequest`), respect `IMAGE_REQUEST_LIMITS` in `src/host/history.ts`, never log image bytes or prompts, and keep the text-only placeholder path working. `mmproj` projectors are untrusted model input like the main weights — validate their paths/roles, pin their checksums, and never load one as a standalone model.
 - The compaction bridge is best-effort and conditional: it may only edit a top-level, live `compaction-basic` row (a preset-embedded row has no live fiber and must be left alone). It must never throw into model operations. Keep the docs in sync if the formulas or eligibility rules change.
 - Configuration fields belong in `ConfigSchema` (`src/host/config.ts`), the shipped defaults (`cordis.patch.yml`), and the READMEs' configuration table.
 
@@ -83,7 +84,7 @@ A maintainer reviews the diff and the test evidence. Small, well-tested, clearly
 ## Model and catalog contributions
 
 - Only propose models that are publicly downloadable and whose license permits redistribution/download. Link the upstream repository and license.
-- The curated catalog requires **both** Hugging Face and ModelScope sources with a pinned commit and byte-identical file sets (sizes and SHA-256). If a model is only on one hub, use the live catalog instead; do not add a one-sided curated entry.
+- The curated catalog requires **both** Hugging Face and ModelScope sources with a pinned commit and byte-identical file sets (sizes and SHA-256). If a model is only on one hub, use the live catalog instead; do not add a one-sided curated entry. A vision seed must pin its `mmproj` projector on both hubs too and include it in the variant size; the group logic auto-pairs one projector per variant.
 - Do not upload weights, model files, `mmproj` projectors, screenshots of gated content, or access tokens. Never accept license terms on behalf of other users.
 - Descriptions are summaries written for this plugin; do not copy upstream model cards.
 

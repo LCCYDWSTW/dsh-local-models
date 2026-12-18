@@ -14,7 +14,7 @@ import {
   type LocaleKey,
   type Translate,
 } from './locales'
-import { isHttpUrl, isSha256, type TabId } from './pure'
+import { cleanPathInput, isGgufPath, isHttpUrl, isSha256, type TabId } from './pure'
 import {
   IconFolder,
   IconLink,
@@ -31,7 +31,7 @@ interface AddViewProps {
 }
 
 /** Validation failures carry a dictionary key; transport failures carry the error. */
-type Failure = { key: LocaleKey } | { error: unknown } | null
+type Failure = { key: LocaleKey; field?: 'path' | 'mmproj' } | { error: unknown } | null
 
 function failureText(t: Translate, failure: Failure): string | null {
   if (failure === null) return null
@@ -49,6 +49,7 @@ type RepoSource = (typeof REPO_SOURCES)[number]
 export function AddView({ t, notify, switchTab, refresh }: AddViewProps) {
   // ── Import a local file ───────────────────────────────────────────────
   const [importPath, setImportPath] = useState('')
+  const [importMmproj, setImportMmproj] = useState('')
   const [importName, setImportName] = useState('')
   const [importBusy, setImportBusy] = useState(false)
   const [importFailure, setImportFailure] = useState<Failure>(null)
@@ -71,23 +72,33 @@ export function AddView({ t, notify, switchTab, refresh }: AddViewProps) {
   const submitImport = useCallback(async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (importBusy) return
-    const raw = importPath.trim().replace(/^["']|["']$/g, '')
+    const raw = cleanPathInput(importPath)
     if (raw.length === 0) {
-      setImportFailure({ key: 'add.import.required' })
+      setImportFailure({ key: 'add.import.required', field: 'path' })
       return
     }
-    if (!/\.gguf$/i.test(raw)) {
-      setImportFailure({ key: 'add.import.invalid' })
+    if (!isGgufPath(raw)) {
+      setImportFailure({ key: 'add.import.invalid', field: 'path' })
+      return
+    }
+    const mmprojRaw = cleanPathInput(importMmproj)
+    if (mmprojRaw.length > 0 && !isGgufPath(mmprojRaw)) {
+      setImportFailure({ key: 'add.import.mmprojInvalid', field: 'mmproj' })
       return
     }
     setImportFailure(null)
     setImportBusy(true)
     const name = importName.trim()
     try {
-      const result = await api.importModel({ path: raw, ...(name.length > 0 ? { name } : {}) })
+      const result = await api.importModel({
+        path: raw,
+        ...(mmprojRaw.length > 0 ? { mmprojPath: mmprojRaw } : {}),
+        ...(name.length > 0 ? { name } : {}),
+      })
       const imported = result.model?.name ?? (name.length > 0 ? name : raw)
       notify('success', t('add.import.success', { name: imported }))
       setImportPath('')
+      setImportMmproj('')
       setImportName('')
       await refresh()
       switchTab('installed')
@@ -96,7 +107,7 @@ export function AddView({ t, notify, switchTab, refresh }: AddViewProps) {
     } finally {
       setImportBusy(false)
     }
-  }, [importBusy, importPath, importName, notify, refresh, switchTab, t])
+  }, [importBusy, importPath, importMmproj, importName, notify, refresh, switchTab, t])
 
   const submitUrl = useCallback(async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -195,6 +206,7 @@ export function AddView({ t, notify, switchTab, refresh }: AddViewProps) {
   }, [repoDetail, repoVariantBusyKey, notify, refresh, switchTab, t])
 
   const importError = failureText(t, importFailure)
+  const importField = importFailure !== null && 'key' in importFailure ? importFailure.field : undefined
   const urlError = failureText(t, urlFailure)
   const repoError = failureText(t, repoFailure)
 
@@ -225,10 +237,29 @@ export function AddView({ t, notify, switchTab, refresh }: AddViewProps) {
               autoCorrect="off"
               spellCheck={false}
               disabled={importBusy}
-              aria-invalid={importFailure !== null || undefined}
+              aria-invalid={(importFailure !== null && importField !== 'mmproj') || undefined}
               aria-describedby={importError !== null ? 'lm-import-error' : undefined}
               onChange={event => setImportPath(event.target.value)}
             />
+          </div>
+          <div className="lm-field">
+            <label className="lm-label" htmlFor="lm-import-mmproj">{t('add.import.mmprojLabel')}</label>
+            <input
+              id="lm-import-mmproj"
+              className="lm-input lm-inputMono"
+              type="text"
+              value={importMmproj}
+              placeholder={t('add.import.mmprojPlaceholder')}
+              autoComplete="off"
+              autoCapitalize="off"
+              autoCorrect="off"
+              spellCheck={false}
+              disabled={importBusy}
+              aria-invalid={importField === 'mmproj' || undefined}
+              aria-describedby={`lm-import-mmproj-hint${importError !== null ? ' lm-import-error' : ''}`}
+              onChange={event => setImportMmproj(event.target.value)}
+            />
+            <p className="lm-fieldHint" id="lm-import-mmproj-hint">{t('add.import.mmprojHint')}</p>
           </div>
           <div className="lm-field">
             <label className="lm-label" htmlFor="lm-import-name">{t('add.import.nameLabel')}</label>

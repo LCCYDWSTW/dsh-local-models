@@ -561,6 +561,12 @@ export const STYLES = `
   color: var(--dsw-alias-state-warn-primary);
   background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 12%, var(--dsw-alias-bg-layer-1));
 }
+.lm-badgeVision {
+  gap: 3px;
+  color: var(--dsw-alias-brand-primary);
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, var(--dsw-alias-bg-layer-1));
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 26%, var(--dsw-alias-border-l1));
+}
 
 /* ── Skeleton and states ────────────────────────────────── */
 .lm-skelCard {
@@ -640,6 +646,18 @@ export const STYLES = `
   white-space: nowrap;
 }
 .lm-detailMeta { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 12px; }
+.lm-visionLine {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 1px 0 0;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--dsw-alias-label-secondary);
+  overflow-wrap: anywhere;
+}
+.lm-visionIcon { display: inline-flex; flex: 0 0 auto; margin-top: 2px; color: var(--dsw-alias-brand-primary); }
 .lm-detailLinks { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
 .lm-quantList { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
 .lm-variant {
@@ -876,6 +894,7 @@ export const STYLES = `
 }
 .lm-inputMono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; }
 .lm-fieldError { margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--dsw-alias-state-error-primary); overflow-wrap: anywhere; }
+.lm-fieldHint { margin: 0; font-size: 11px; line-height: 1.55; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
 .lm-formRow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 9px; }
 .lm-formActions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
 .lm-repoResult { display: flex; flex-direction: column; gap: 9px; padding-top: 10px; border-top: 1px solid var(--dsw-alias-border-l1); min-width: 0; }

@@ -5,7 +5,7 @@
  */
 import type { CatalogFile, CatalogModel, QuantVariant, RepoDetail, SearchResult } from '../../shared/contracts.js'
 import { CURATED_ENTRIES, CURATED_GENERATED_AT } from '../curated-data.js'
-import { groupQuantVariants, pickRecommendedVariant } from './quant.js'
+import { groupQuantVariants, inputModalitiesForVariants, pickRecommendedVariant, variantsHaveProjector } from './quant.js'
 
 export interface CuratedSource {
   source: 'huggingface' | 'modelscope'
@@ -77,6 +77,7 @@ export function curatedModel(entry: CuratedEntry): CatalogModel {
     gated: false,
     ...(entry.params ? { params: entry.params } : {}),
     ...(recommended ? { sizeBytes: recommended.sizeBytes } : {}),
+    inputModalities: inputModalitiesForVariants(variants),
     ...(entry.updatedAt ? { updatedAt: entry.updatedAt } : {}),
     tags: ['gguf', 'curated', ...(entry.tags ?? [])].slice(0, 30),
     revision: entry.revision,
@@ -137,13 +138,14 @@ export function searchCurated(request: { query?: string; vendor?: string; page: 
 export function curatedDetail(entry: CuratedEntry): RepoDetail {
   const variants = curatedVariants(entry).map(cloneVariant)
   const recommended = pickRecommendedVariant(variants)
+  const visual = variantsHaveProjector(variants)
   return {
     model: curatedModel(entry),
     revision: entry.revision,
     variants,
     pageUrl: entry.pageUrl,
     note: recommended
-      ? `离线精选（构建于 ${CURATED_GENERATED_AT}）；推荐 ${recommended.label}。下载时锁定提交并校验大小与 SHA-256。`
+      ? `离线精选（构建于 ${CURATED_GENERATED_AT}）；推荐 ${recommended.label}。下载时锁定提交并校验大小与 SHA-256。${visual ? '含视觉投影文件，将与主模型一并下载校验。' : ''}`
       : `离线精选（构建于 ${CURATED_GENERATED_AT}），暂未解析出可用的量化版本。`,
   }
 }

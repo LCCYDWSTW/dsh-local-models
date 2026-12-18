@@ -15,7 +15,7 @@ body:
     attributes:
       label: Plugin version
       description: Shown on the Plugins page or the Local models page.
-      placeholder: "1.0.1"
+      placeholder: "1.1.0"
     validations:
       required: true
   - type: input
@@ -71,7 +71,23 @@ body:
     id: model
     attributes:
       label: Model and quantization (if relevant)
-      placeholder: "e.g. Qwen3-1.7B Q4_K_M (local import) or Qwen2.5-0.5B-Instruct Q4_K_M (curated)"
+      placeholder: "e.g. Qwen3-1.7B Q4_K_M (text) or SmolVLM-256M-Instruct Q8_0 + mmproj-Q8_0 (vision)"
+  - type: dropdown
+    id: model-kind
+    attributes:
+      label: Model type
+      description: Vision models need a paired mmproj projector; text models do not.
+      options:
+        - Text-only GGUF
+        - Vision GGUF with a paired mmproj
+        - Not sure / not model-specific
+    validations:
+      required: true
+  - type: textarea
+    id: vision-details
+    attributes:
+      label: Vision details (if relevant)
+      description: If the problem involves images, describe the attachment (type, dimensions, from DSH), whether the model has a paired mmproj, and the exact error or reply. Do not attach private images.
   - type: textarea
     id: steps
     attributes:

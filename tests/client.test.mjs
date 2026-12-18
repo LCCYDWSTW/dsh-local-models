@@ -138,6 +138,44 @@ test('URL, SHA-256 and path validators', () => {
   assert.equal(pure.isGatedError(null), false)
 })
 
+test('vision helpers detect image input, mmproj pairs and GGUF paths', () => {
+  assert.equal(pure.supportsImage(['text', 'image']), true)
+  assert.equal(pure.supportsImage(['text']), false)
+  assert.equal(pure.supportsImage(undefined), false)
+  assert.equal(pure.supportsImage(null), false)
+  assert.equal(pure.isVisionInstalled({ inputModalities: ['text', 'image'], files: [] }), true)
+  assert.equal(pure.isVisionInstalled({ inputModalities: ['text'], files: [] }), false)
+  assert.equal(pure.isVisionInstalled({ inputModalities: undefined, files: [] }), false)
+  assert.equal(pure.isVisionInstalled({
+    inputModalities: undefined,
+    files: [
+      { role: 'model', path: 'D:\\models\\m.gguf', sizeBytes: 1 },
+      { role: 'mmproj', path: 'D:\\models\\m-mmproj.gguf', sizeBytes: 1 },
+    ],
+  }), true)
+  assert.equal(pure.isVisionInstalled({
+    files: [{ role: 'model', path: 'D:\\models\\m.gguf', sizeBytes: 1 }],
+  }), false)
+  assert.equal(pure.isVisionCatalog({ inputModalities: ['text', 'image'] }), true)
+  assert.equal(pure.isVisionCatalog({ inputModalities: ['text'] }), false)
+  assert.equal(pure.isVisionCatalog({}), false)
+  assert.equal(pure.variantHasMmproj({
+    files: [
+      { path: 'a.gguf', sizeBytes: 1, role: 'model' },
+      { path: 'b.gguf', sizeBytes: 1, role: 'mmproj' },
+    ],
+  }), true)
+  assert.equal(pure.variantHasMmproj({ files: [{ path: 'a.gguf', sizeBytes: 1, role: 'model' }] }), false)
+  assert.equal(pure.variantHasMmproj({ files: [{ path: 'a.gguf', sizeBytes: 1 }] }), false)
+  assert.equal(pure.variantHasMmproj({ files: [] }), false)
+  assert.equal(pure.cleanPathInput('  "D:\\models\\m.gguf"  '), 'D:\\models\\m.gguf')
+  assert.equal(pure.cleanPathInput('  D:\\models\\m.gguf  '), 'D:\\models\\m.gguf')
+  assert.equal(pure.isGgufPath('D:\\models\\m.gguf'), true)
+  assert.equal(pure.isGgufPath('D:\\models\\m.GGUF'), true)
+  assert.equal(pure.isGgufPath('D:\\models\\m.bin'), false)
+  assert.equal(pure.isGgufPath(''), false)
+})
+
 // ── Pure helpers: filtering and status mapping ───────────────────────────
 
 test('vendor helpers keep first-seen order and filter case-insensitively', () => {
@@ -417,6 +455,104 @@ test('catalog publisher filter is a compact select and the source hint explains 
   assert.ok(en['catalog.source.hint.live'].includes('not necessarily the original model vendor'))
   assert.ok(STYLES.includes('.lm-select.lm-vendorSelect'))
   assert.equal(STYLES.includes('.lm-chipBtn'), false, 'chip styles are dead once the compact select is used')
+})
+
+test('vision copy is present and the old text-only limitation is gone', () => {
+  assert.equal(zh['installed.visionBadge'], '视觉')
+  assert.equal(en['installed.visionBadge'], 'Vision')
+  assert.equal(zh['catalog.visionBadge'], '视觉')
+  assert.equal(en['catalog.visionBadge'], 'Vision')
+  assert.ok(zh['catalog.detail.visionLine'].includes('支持图片输入'))
+  assert.ok(en['catalog.detail.visionLine'].includes('Accepts image input'))
+  assert.ok(zh['catalog.detail.includesMmproj'].includes('视觉投影'))
+  assert.ok(en['catalog.detail.includesMmproj'].toLowerCase().includes('vision projector'))
+  assert.ok(zh['add.import.mmprojLabel'].includes('mmproj'))
+  assert.ok(en['add.import.mmprojLabel'].includes('mmproj'))
+  assert.ok(zh['add.import.mmprojHint'].includes('纯文字模型留空'))
+  assert.ok(zh['add.import.mmprojHint'].includes('配套'))
+  assert.ok(en['add.import.mmprojHint'].toLowerCase().includes('text-only'))
+  assert.ok(zh['add.intro'].includes('mmproj') && zh['add.intro'].includes('视觉'))
+  assert.ok(en['add.intro'].toLowerCase().includes('mmproj') && en['add.intro'].toLowerCase().includes('vision'))
+  assert.ok(zh['add.intro'].includes('llama.cpp'), 'architecture caveat must stay')
+  assert.ok(en['add.intro'].includes('llama.cpp'), 'architecture caveat must stay')
+  assert.ok(zh['intro'].includes('视觉'))
+  assert.ok(en['intro'].toLowerCase().includes('vision'))
+  assert.ok(zh['add.url.desc'].includes('视觉模型需要配套 mmproj'))
+  assert.ok(en['add.url.desc'].toLowerCase().includes('vision models need a paired mmproj'))
+  assert.ok(zh['add.repo.desc'].includes('mmproj'))
+  assert.ok(zh['catalog.detail.quantizationsHint'].includes('mmproj'))
+  assert.ok(en['catalog.detail.quantizationsHint'].includes('mmproj'))
+
+  const copy = [...Object.values(zh), ...Object.values(en)].join('\n')
+  for (const stale of [
+    '仅支持 GGUF 文字模型',
+    '只支持 GGUF 文字模型',
+    '不支持图片',
+    '不支持视觉输入',
+    '不支持视觉/图片输入',
+    'no image input',
+    'no image/vision input',
+    'vision/image input',
+    'text-only:',
+  ]) {
+    assert.equal(copy.includes(stale), false, `stale text-only copy must be gone: ${stale}`)
+  }
+})
+
+test('vision badges are conditional and the mmproj import field feeds ImportRequest', () => {
+  const installed = readFileSync(path.join(CLIENT_DIR, 'InstalledView.tsx'), 'utf8')
+  const catalog = readFileSync(path.join(CLIENT_DIR, 'CatalogView.tsx'), 'utf8')
+  const add = readFileSync(path.join(CLIENT_DIR, 'AddView.tsx'), 'utf8')
+  const ui = readFileSync(path.join(CLIENT_DIR, 'ui.tsx'), 'utf8')
+
+  // Installed cards: only vision models (modality list or an mmproj file) get the badge.
+  assert.ok(installed.includes('isVisionInstalled(model)'))
+  assert.ok(installed.includes('lm-badgeVision'))
+  assert.ok(installed.includes("t('installed.visionBadge')"))
+  assert.ok(installed.includes("t('installed.visionHint')"))
+  assert.match(installed, /\{vision\s*\?\s*\(/)
+
+  // Library cards and detail: conditional on the catalog modality list.
+  assert.ok(catalog.includes('isVisionCatalog(item)'))
+  assert.ok(catalog.includes('isVisionCatalog(model)'))
+  assert.ok(catalog.includes('lm-badgeVision'))
+  assert.ok(catalog.includes("t('catalog.visionBadge')"))
+  assert.ok(catalog.includes("t('catalog.detail.visionLine')"))
+  assert.match(catalog, /\{isVisionCatalog\(item\)\s*\?\s*\(/)
+  assert.match(catalog, /\{vision\s*\?\s*\(/)
+
+  // Quant rows: short mmproj hint; the displayed filename never picks the projector.
+  assert.ok(ui.includes('variantHasMmproj(variant)'))
+  assert.ok(ui.includes("t('catalog.detail.includesMmproj')"))
+  assert.ok(ui.includes("t('catalog.detail.includesMmprojHint')"))
+  assert.ok(ui.includes("file.role !== 'mmproj'"))
+  assert.ok(ui.includes("variant.files.find(file => file.role !== 'mmproj')"))
+
+  // Add model: optional mmproj field, .gguf validation, conditional request field.
+  assert.ok(add.includes('id="lm-import-mmproj"'))
+  assert.ok(add.includes("t('add.import.mmprojLabel')"))
+  assert.ok(add.includes("t('add.import.mmprojHint')"))
+  assert.ok(add.includes("'add.import.mmprojInvalid'"))
+  assert.ok(add.includes("importMmproj"))
+  assert.ok(add.includes('isGgufPath(mmprojRaw)'))
+  assert.ok(add.includes('mmprojRaw.length > 0 ? { mmprojPath: mmprojRaw } : {}'))
+  assert.ok(add.includes("setImportMmproj('')"))
+
+  // Styles: one compact badge style and a wrapping detail line, using tokens only.
+  assert.ok(STYLES.includes('.lm-badgeVision'))
+  assert.ok(STYLES.includes('.lm-visionLine'))
+  assert.ok(STYLES.includes('.lm-fieldHint'))
+
+  // Contract fields this UI depends on.
+  const contracts = readFileSync(path.join(ROOT, 'src', 'shared', 'contracts.ts'), 'utf8')
+  assert.ok(contracts.includes('inputModalities?: ModelInputModality[]'))
+  assert.ok(contracts.includes('mmprojPath?: string'))
+  assert.ok(contracts.includes("role?: 'model' | 'mmproj'"))
+
+  // No regression: the compact publisher select stays; no vendor chip wall returns.
+  assert.ok(catalog.includes('className="lm-select lm-vendorSelect"'))
+  assert.equal(catalog.includes('lm-chipBtn'), false)
+  assert.equal(STYLES.includes('.lm-chipBtn'), false)
 })
 
 // ── Built bundle smoke test (only when `lib/client.js` exists) ────────────
