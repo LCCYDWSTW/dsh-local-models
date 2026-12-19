@@ -84,6 +84,8 @@ export declare function parseHttpFailure(status: number, bodyText: string, retry
  * unit tests can pin down timeout/transport/abort classification without I/O.
  */
 export declare function classifyStreamFailure(error: unknown, signal?: AbortSignal): FinishReason;
+/** Add an actionable Chinese hint when llama-server rejects an over-long prompt. */
+export declare function withContextHelp(failure: LlmFailure, contextWindow: number): LlmFailure;
 /** Join a runtime loopback endpoint with `/v1/chat/completions` without doubling `/v1`. */
 export declare function chatCompletionsUrl(baseUrl: string): string;
 /**

@@ -31,6 +31,7 @@ import type {
   SearchResult,
 } from '../shared/contracts.js'
 import { normalizeReasoningLevel, supportsReasoning } from '../shared/reasoning.js'
+import { canUseStandardMode, MIN_STANDARD_MODE_CONTEXT } from '../shared/model-mode.js'
 import type { ResolvedConfig } from './config.js'
 import { classifyProvenance } from './catalog/provenance.js'
 import { errorCode, errorMessage, HttpError, readJsonBody, requiredString, sendError, sendJson, asObject, optionalPositiveInt, optionalString } from './http.js'
@@ -326,6 +327,13 @@ export function createApiHandler(deps: ApiDependencies): (req: IncomingMessage, 
 
     if (request.action === 'setMode') {
       const mode = request.mode ?? 'light'
+      if (mode === 'standard' && !canUseStandardMode(model.contextWindow)) {
+        throw new HttpError(
+          400,
+          'STANDARD_MODE_CONTEXT_TOO_SMALL',
+          `标准模式会把完整的 DSH 提示和工具定义发给模型，需要至少 ${MIN_STANDARD_MODE_CONTEXT / 1024}K 上下文；当前模型只有 ${model.contextWindow} tokens，请使用「轻聊」。`,
+        )
+      }
       const updated = await deps.store.update(model.id, { mode })
       if (updated === undefined) throw new HttpError(404, 'MODEL_NOT_FOUND', '找不到这个本地模型')
       return { message: mode === 'light' ? '已切换为轻聊模式' : '已切换为标准（工具）模式', model: modelView(updated, deps.runtime) }

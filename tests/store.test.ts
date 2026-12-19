@@ -191,3 +191,36 @@ test('custom categories and model display metadata persist through rename, delet
     await rm(dataDir, { recursive: true, force: true }).catch(() => undefined)
   }
 })
+
+test('standard chat mode is only allowed for 32K+ models and legacy small-context picks hydrate to light', async () => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'dsh-lm-store-'))
+  try {
+    const store = makeStore(dataDir)
+    await store.load()
+    const base = {
+      name: 'Mode Test',
+      source: 'local' as const,
+      files: [{ role: 'model' as const, path: '/tmp/mode-test.gguf', sizeBytes: 2048 }],
+      primaryFile: '/tmp/mode-test.gguf',
+      managed: false,
+      verified: true,
+    }
+    const small = await store.add(store.prepare({ ...base, id: 'small', contextWindow: 8192, mode: 'standard' }))
+    assert.equal(small.mode, 'light', 'a 24K standard prompt can never fit an 8K model')
+    const large = await store.add(store.prepare({ ...base, id: 'large', contextWindow: 32768, mode: 'standard' }))
+    assert.equal(large.mode, 'standard')
+
+    // Simulate a legacy models.json whose small model was saved as standard.
+    const file = path.join(dataDir, 'models.json')
+    const persisted = JSON.parse(await readFile(file, 'utf8'))
+    const row = persisted.models.find((model: { id: string }) => model.id === 'small')
+    row.mode = 'standard'
+    await writeFile(file, JSON.stringify(persisted), 'utf8')
+    const reloaded = makeStore(dataDir)
+    await reloaded.load()
+    assert.equal(reloaded.get('small')?.mode, 'light')
+    assert.equal(reloaded.get('large')?.mode, 'standard')
+  } finally {
+    await rm(dataDir, { recursive: true, force: true }).catch(() => undefined)
+  }
+})

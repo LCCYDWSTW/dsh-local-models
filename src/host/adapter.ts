@@ -34,6 +34,7 @@ import {
   reasoningLevelsFor,
   supportsReasoning,
 } from '../shared/reasoning.js'
+import { MIN_STANDARD_MODE_CONTEXT } from '../shared/model-mode.js'
 import { modelInputModalities, prepareChatRequest, type AttachmentStoreLike } from './history.js'
 import type { RuntimeAccess } from './runtime-contract.js'
 import { abortError, readSse } from './sse.js'
@@ -403,6 +404,15 @@ export function classifyStreamFailure(error: unknown, signal?: AbortSignal): Fin
   }
   if (NETWORK_RE.test(message)) return { kind: 'error', failure: { message, code: 'TRANSPORT' } }
   return { kind: 'error', failure: { message, code: 'UNKNOWN' } }
+}
+
+/** Add an actionable Chinese hint when llama-server rejects an over-long prompt. */
+export function withContextHelp(failure: LlmFailure, contextWindow: number): LlmFailure {
+  if (failure.code !== 'CONTEXT_WINDOW_EXCEEDED') return failure
+  return {
+    ...failure,
+    message: `${failure.message}（本地模型上下文只有 ${contextWindow} tokens，本次请求的对话历史或完整提示超过了它。请新建对话、缩短内容；标准模式需要至少 ${MIN_STANDARD_MODE_CONTEXT / 1024}K 上下文，当前请用轻聊。）`,
+  }
 }
 
 /** Join a runtime loopback endpoint with `/v1/chat/completions` without doubling `/v1`. */
@@ -795,7 +805,7 @@ export class LocalModelsAdapter extends LlmAdapter {
 
       if (!response.ok) {
         const errorText = await readBoundedText(response)
-        throw LlmError.fromFailure(parseHttpFailure(response.status, errorText, response.headers.get('retry-after')))
+        throw LlmError.fromFailure(withContextHelp(parseHttpFailure(response.status, errorText, response.headers.get('retry-after')), model.contextWindow))
       }
 
       const contentType = response.headers.get('content-type') ?? ''
@@ -817,7 +827,7 @@ export class LocalModelsAdapter extends LlmAdapter {
       let streamFailure: LlmFailure | undefined
       for await (const event of readSse(response.body, signal)) {
         if (event.event === 'error') {
-          streamFailure = failureFromSseErrorEvent(event.data)
+          streamFailure = withContextHelp(failureFromSseErrorEvent(event.data), model.contextWindow)
           break
         }
         const trimmed = event.data.trim()

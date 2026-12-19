@@ -8,6 +8,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
 import type { InstalledModel, ModelInputModality, ModelMode } from '../shared/contracts.js'
+import { canUseStandardMode } from '../shared/model-mode.js'
 import type { ResolvedConfig } from './config.js'
 
 const MODELS_FILE = 'models.json'
@@ -23,7 +24,10 @@ export function normalizeInputModalities(value: unknown): ModelInputModality[] {
 }
 
 function hydrateModel(model: InstalledModel): InstalledModel {
-  return { ...model, inputModalities: normalizeInputModalities(model.inputModalities) }
+  const mode: ModelMode = model.mode === 'standard' && !canUseStandardMode(model.contextWindow)
+    ? 'light'
+    : model.mode
+  return { ...model, mode, inputModalities: normalizeInputModalities(model.inputModalities) }
 }
 
 function cloneModel(model: InstalledModel): InstalledModel {
@@ -230,7 +234,7 @@ export class ModelStore {
 
   async add(model: InstalledModel): Promise<InstalledModel> {
     if (this.has(model.id)) throw new Error(`Model "${model.id}" already exists`)
-    this.models.push(cloneModel({ ...model, inputModalities: normalizeInputModalities(model.inputModalities) }))
+    this.models.push(cloneModel(hydrateModel(model)))
     await this.persist()
     return this.get(model.id)!
   }
@@ -239,13 +243,13 @@ export class ModelStore {
     const index = this.models.findIndex(model => model.id === id)
     if (index < 0) return undefined
     const current = this.models[index]!
-    const next: InstalledModel = {
+    const next: InstalledModel = hydrateModel({
       ...current,
       ...patch,
       id: current.id,
       inputModalities: normalizeInputModalities(patch.inputModalities ?? current.inputModalities),
       files: (patch.files ?? current.files).map(file => ({ ...file })),
-    }
+    })
     this.models[index] = next
     await this.persist()
     return this.get(id)

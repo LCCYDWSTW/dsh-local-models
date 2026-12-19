@@ -15,6 +15,7 @@ import type {
   ReasoningLevel,
 } from '../shared/contracts'
 import { normalizeReasoningLevel, reasoningLevelsFor } from '../shared/reasoning'
+import { canUseStandardMode } from '../shared/model-mode'
 import { api, errorMessage } from './api'
 import {
   DOWNLOAD_STATUS_KEYS,
@@ -261,6 +262,7 @@ function ModelCard({
   const trimmedName = nameDraft.trim()
   const reasoningLevels = reasoningLevelsFor(model)
   const reasoningSupported = reasoningLevels.length > 0
+  const standardAllowed = canUseStandardMode(model.contextWindow)
   const currentReasoning: ReasoningLevel = normalizeReasoningLevel(model.reasoningDefault) ?? 'off'
   const categoryOptions = model.category !== undefined && !categories.includes(model.category)
     ? [model.category, ...categories]
@@ -426,8 +428,10 @@ function ModelCard({
                 type="button"
                 className="lm-modeBtn"
                 aria-pressed={model.mode === mode}
-                disabled={busy || confirming}
-                title={t(mode === 'light' ? 'installed.mode.lightHint' : 'installed.mode.standardHint')}
+                disabled={busy || confirming || (mode === 'standard' && !standardAllowed)}
+                title={mode === 'standard' && !standardAllowed
+                  ? t('installed.mode.standardUnavailable', { context: formatContext(model.contextWindow) })
+                  : t(mode === 'light' ? 'installed.mode.lightHint' : 'installed.mode.standardHint')}
                 onClick={() => onSetMode(model, mode)}
               >
                 {t(MODE_LABEL_KEYS[mode])}
@@ -435,6 +439,16 @@ function ModelCard({
             ))}
           </div>
           {modeBusy ? <span className="lm-spinner" aria-hidden="true" aria-label={t('installed.mode.saving')} /> : null}
+          {!standardAllowed
+            ? (
+              <span
+                className="lm-modeLabel"
+                title={t('installed.mode.standardUnavailable', { context: formatContext(model.contextWindow) })}
+              >
+                {t('installed.mode.standardNeedsContext')}
+              </span>
+            )
+            : null}
         </div>
         <div className="lm-modelActions">
           <button
