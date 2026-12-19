@@ -3,7 +3,7 @@
 ## Supported versions
 
 Security fixes are provided for the latest published `1.x` release of
-`dsh-local-models` (currently `1.3.0`), targeting DeepSeek Harness
+`dsh-local-models` (currently `1.3.1`), targeting DeepSeek Harness
 `0.3.0-rc.3`.
 
 ## Reporting a vulnerability
@@ -66,8 +66,12 @@ files in a report.
   category, selector visibility, default thinking effort and category order.
   They cannot change file paths, model files, provider routing or runtime
   arguments. Values are length/type-checked, assigned categories must already
-  exist, and `未分类` / `uncategorized` / `ungrouped` are reserved. Deleting a
-  category only unassigns models; it never deletes model files.
+  exist, and `未分类` / `uncategorized` / `ungrouped` are reserved. The
+  default thinking effort is validated against the levels that model actually
+  offers (Qwen4: four; Qwen3.5: `off` / `high` only), and the per-request
+  Qwen3.5 switch is limited to `chat_template_kwargs.enable_thinking` as a
+  boolean. Deleting a category only unassigns models; it never deletes model
+  files.
 - Optional `HF_TOKEN` / `MODELSCOPE_API_TOKEN` values are sent only to the
   matching configured origin and are not forwarded across redirects. Catalog
   and download clients validate URLs and restrict auth headers to first-party
@@ -126,7 +130,7 @@ files in a report.
   GitHub Releases is a network dependency for first-time runtime installation.
 - Model licenses vary. Downloading a model does not grant rights beyond its
   license; check the license link shown before downloading. Gated or private
-  repositories are not supported for download in 1.3.0.
+  repositories are not supported for download in 1.3.1.
 - The optional compaction compatibility bridge edits DSH's `compaction-basic`
   configuration only for this plugin's provider, and only when a top-level,
   active row is addressable; other provider policies and other settings are

@@ -772,3 +772,25 @@ test('reasoningRequestFields maps the four DSH Qwen4 tiers to template-safe serv
   assert.deepEqual(reasoningRequestFields(qwen3vl, 'high'), {}, 'Qwen3-VL template has no reasoning_effort support')
   assert.deepEqual(reasoningRequestFields(plain, 'high'), {})
 })
+
+test('reasoningRequestFields uses the Qwen3.5 binary chat_template_kwargs.enable_thinking switch', () => {
+  const qwen35 = { name: 'Qwen3.5-4B', family: 'Qwen3.5-4B' }
+  assert.deepEqual(reasoningRequestFields(qwen35, 'high'), { chat_template_kwargs: { enable_thinking: true } })
+  assert.deepEqual(reasoningRequestFields(qwen35, 'off'), { chat_template_kwargs: { enable_thinking: false } })
+  assert.deepEqual(
+    reasoningRequestFields(qwen35, undefined),
+    { chat_template_kwargs: { enable_thinking: false } },
+    'legacy default stays off; the template/server default would otherwise think',
+  )
+  assert.deepEqual(
+    reasoningRequestFields({ ...qwen35, reasoningDefault: 'high' }, undefined),
+    { chat_template_kwargs: { enable_thinking: true } },
+    'a saved default of 开 enables thinking when DSH sends no effort',
+  )
+  assert.deepEqual(
+    reasoningRequestFields(qwen35, 'low'),
+    { chat_template_kwargs: { enable_thinking: false } },
+    'a tier Qwen3.5 does not offer falls back to off instead of inventing a level',
+  )
+  assert.deepEqual(reasoningRequestFields({ name: 'Qwen3-VL-8B', family: 'Qwen3-VL-8B' }, 'high'), {})
+})

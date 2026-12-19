@@ -49,6 +49,10 @@ export interface OpenAiChatRequest {
     temperature?: number;
     /** llama.cpp OpenAI-compatible thinking control: "none" or a template level. */
     reasoning_effort?: string;
+    /** Qwen3.5's Jinja chat template exposes only this boolean thinking switch. */
+    chat_template_kwargs?: {
+        enable_thinking?: boolean;
+    };
     stop?: string[];
     tools?: OpenAiToolSpec[];
 }
@@ -57,7 +61,7 @@ export interface OpenAiChatRequest {
  * the effort selected by its own reasoning selector; an omitted value falls
  * back to the model's saved default (off for legacy installs).
  */
-export declare function reasoningRequestFields(model: Pick<InstalledModel, 'name' | 'family' | 'reasoningDefault'>, requested: unknown): Pick<OpenAiChatRequest, 'reasoning_effort'>;
+export declare function reasoningRequestFields(model: Pick<InstalledModel, 'name' | 'family' | 'reasoningDefault'>, requested: unknown): Pick<OpenAiChatRequest, 'reasoning_effort' | 'chat_template_kwargs'>;
 /** Options controlling message translation. */
 export interface MessageMapOptions {
     mode: ModelMode;

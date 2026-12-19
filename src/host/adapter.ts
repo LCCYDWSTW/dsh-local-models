@@ -30,9 +30,8 @@ import type {
 import type { InstalledModel } from '../shared/contracts.js'
 import {
   normalizeReasoningLevel,
-  REASONING_LEVEL_NAMES,
+  reasoningEffortName,
   reasoningLevelsFor,
-  supportsReasoning,
 } from '../shared/reasoning.js'
 import { MIN_STANDARD_MODE_CONTEXT } from '../shared/model-mode.js'
 import { modelInputModalities, prepareChatRequest, type AttachmentStoreLike } from './history.js'
@@ -762,7 +761,7 @@ export class LocalModelsAdapter extends LlmAdapter {
           reasoning: {
             efforts: levels.map((level): LlmReasoningEffortInfo => ({
               id: level as LlmReasoningEffortInfo['id'],
-              name: REASONING_LEVEL_NAMES[level],
+              name: reasoningEffortName(entry, level),
             })),
             defaultEffort: defaultLevel as LlmReasoningEffortInfo['id'],
           },

@@ -24,7 +24,7 @@ import { LlmError } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock, GenerateOptions, RequestMessage, ToolSchema } from '@deepseek-ai/dsh-llm'
 
 import type { InstalledModel, ModelInputModality, ModelMode } from '../shared/contracts.js'
-import { normalizeReasoningLevel, QWEN4_SERVER_EFFORT, supportsReasoning } from '../shared/reasoning.js'
+import { normalizeReasoningLevel, QWEN4_SERVER_EFFORT, reasoningFamily, reasoningLevelsFor } from '../shared/reasoning.js'
 
 /** Function tool call in an assistant history message. `arguments` stays a raw JSON string. */
 export interface OpenAiToolCall {
@@ -72,6 +72,8 @@ export interface OpenAiChatRequest {
   temperature?: number
   /** llama.cpp OpenAI-compatible thinking control: "none" or a template level. */
   reasoning_effort?: string
+  /** Qwen3.5's Jinja chat template exposes only this boolean thinking switch. */
+  chat_template_kwargs?: { enable_thinking?: boolean }
   stop?: string[]
   tools?: OpenAiToolSpec[]
 }
@@ -84,9 +86,22 @@ export interface OpenAiChatRequest {
 export function reasoningRequestFields(
   model: Pick<InstalledModel, 'name' | 'family' | 'reasoningDefault'>,
   requested: unknown,
-): Pick<OpenAiChatRequest, 'reasoning_effort'> {
-  if (!supportsReasoning(model)) return {}
-  const level = normalizeReasoningLevel(requested) ?? normalizeReasoningLevel(model.reasoningDefault) ?? 'off'
+): Pick<OpenAiChatRequest, 'reasoning_effort' | 'chat_template_kwargs'> {
+  const family = reasoningFamily(model)
+  if (family === undefined) return {}
+  const levels = reasoningLevelsFor(model)
+  const requestedLevel = normalizeReasoningLevel(requested)
+  const storedLevel = normalizeReasoningLevel(model.reasoningDefault)
+  const level = requestedLevel !== undefined && levels.includes(requestedLevel)
+    ? requestedLevel
+    : storedLevel !== undefined && levels.includes(storedLevel)
+      ? storedLevel
+      : 'off'
+  if (family === 'qwen35') {
+    // Qwen3.5's template accepts enable_thinking only; sending an explicit
+    // false is required because the server-side template default is on.
+    return { chat_template_kwargs: { enable_thinking: level !== 'off' } }
+  }
   return { reasoning_effort: QWEN4_SERVER_EFFORT[level] }
 }
 

@@ -30,7 +30,7 @@ import type {
   RuntimeStateEntry,
 } from '../shared/contracts.js'
 import type { ResolvedConfig } from './config.js'
-import { supportsReasoning } from '../shared/reasoning.js'
+import { isToggleReasoningModel, QWEN35_THINKING_BUDGET, supportsReasoning } from '../shared/reasoning.js'
 import { createHardwareProbe, basicHardwareInfo } from './hardware.js'
 import {
   sleep,
@@ -229,8 +229,12 @@ export function buildModelsPreset(models: readonly InstalledModel[]): string {
       `ctx-size = ${ctxSize}`,
     )
     // Thinking-capable families are driven per request through the DSH
-    // reasoning selector; everything else keeps the old immediate-end budget.
-    lines.push(supportsReasoning(model) ? 'reasoning-budget = -1' : 'reasoning-budget = 0')
+    // reasoning selector. Qwen4 levels are unrestricted (-1); Qwen3.5's
+    // binary switch gets a 512-token thinking cap so its answer still fits
+    // inside the default 1024-token reply. Everything else keeps immediate end.
+    lines.push(supportsReasoning(model)
+      ? (isToggleReasoningModel(model) ? `reasoning-budget = ${QWEN35_THINKING_BUDGET}` : 'reasoning-budget = -1')
+      : 'reasoning-budget = 0')
     if (mmproj !== undefined) lines.push(`mmproj = ${toPresetPath(mmproj.path)}`)
     if (isQwen4Model(model)) {
       // Qwen4-35B-A3B keeps a ~20B Engram table in its trailing shard and a

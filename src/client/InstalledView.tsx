@@ -14,7 +14,7 @@ import type {
   ModelUpdateRequest,
   ReasoningLevel,
 } from '../shared/contracts'
-import { normalizeReasoningLevel, reasoningLevelsFor } from '../shared/reasoning'
+import { isToggleReasoningModel, normalizeReasoningLevel, reasoningLevelsFor } from '../shared/reasoning'
 import { canUseStandardMode } from '../shared/model-mode'
 import { api, errorMessage } from './api'
 import {
@@ -262,6 +262,7 @@ function ModelCard({
   const trimmedName = nameDraft.trim()
   const reasoningLevels = reasoningLevelsFor(model)
   const reasoningSupported = reasoningLevels.length > 0
+  const toggleReasoning = isToggleReasoningModel(model)
   const standardAllowed = canUseStandardMode(model.contextWindow)
   const currentReasoning: ReasoningLevel = normalizeReasoningLevel(model.reasoningDefault) ?? 'off'
   const saveName = (): void => {
@@ -395,21 +396,24 @@ function ModelCard({
                 <div className="lm-field">
                   <span className="lm-label">{t('installed.card.defaultReasoning')}</span>
                   <div className="lm-modeSeg" role="group" aria-label={t('installed.card.defaultReasoning')}>
-                    {reasoningLevels.map(level => (
-                      <button
-                        key={level}
-                        type="button"
-                        className="lm-modeBtn"
-                        aria-pressed={currentReasoning === level}
-                        disabled={busy || confirming}
-                        title={t(REASONING_HINT_KEYS[level])}
-                        onClick={() => {
-                          if (currentReasoning !== level) onUpdate(model, { reasoningDefault: level })
-                        }}
-                      >
-                        {t(REASONING_LABEL_KEYS[level])}
-                      </button>
-                    ))}
+                    {reasoningLevels.map(level => {
+                      const isOn = toggleReasoning && level !== 'off'
+                      return (
+                        <button
+                          key={level}
+                          type="button"
+                          className="lm-modeBtn"
+                          aria-pressed={currentReasoning === level}
+                          disabled={busy || confirming}
+                          title={t(isOn ? 'installed.reasoning.onHint' : REASONING_HINT_KEYS[level])}
+                          onClick={() => {
+                            if (currentReasoning !== level) onUpdate(model, { reasoningDefault: level })
+                          }}
+                        >
+                          {t(isOn ? 'installed.reasoning.on' : REASONING_LABEL_KEYS[level])}
+                        </button>
+                      )
+                    })}
                   </div>
                   <p className="lm-fieldHint lm-organizeHint">{t('installed.card.reasoningHint')}</p>
                 </div>

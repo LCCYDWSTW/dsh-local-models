@@ -980,6 +980,34 @@ test('LocalModelsAdapter hides selector-opt-out models, orders categories, label
   assert.equal(plain.reasoning, undefined, 'non-reasoning families keep fake-free options')
 })
 
+test('Qwen3.5 models expose the binary enable_thinking switch as 关/开 efforts', async () => {
+  const qwen35 = model({ id: 'qwen35-test', name: 'Qwen3.5-4B', family: 'Qwen3.5-4B' })
+  const qwen35Abliterated = model({
+    id: 'qwen35-abliterated-test',
+    name: 'Huihui-Qwen3.5-9B-abliterated',
+    family: 'Qwen3.5-9B-abliterated',
+    reasoningDefault: 'high',
+  })
+  const adapter = new LocalModelsAdapter({
+    providerName: '本地模型',
+    runtime: { ensureModelLoaded: async () => { throw new Error('metadata reads must not load models') } },
+    models: modelSource([qwen35, qwen35Abliterated]),
+    lightSystemPrompt: 'short',
+  })
+
+  const qwen35Default = await adapter.resolveModel('local-models', 'qwen35-test')
+  assert.deepEqual(qwen35Default.reasoning, {
+    efforts: [{ id: 'off', name: '关' }, { id: 'high', name: '开' }],
+    defaultEffort: 'off',
+  }, 'Qwen3.5 gets exactly the two template states it accepts, defaulting to no thinking')
+
+  const qwen35On = await adapter.resolveModel('local-models', 'qwen35-abliterated-test')
+  assert.deepEqual(qwen35On.reasoning, {
+    efforts: [{ id: 'off', name: '关' }, { id: 'high', name: '开' }],
+    defaultEffort: 'high',
+  }, 'a saved Qwen3.5 default of 开 is exposed as the initial effort')
+})
+
 test('LocalModelsAdapter converts a runtime/load failure into one error finish without calling HTTP', async () => {
   let fetchCalls = 0
   const adapter = new LocalModelsAdapter({

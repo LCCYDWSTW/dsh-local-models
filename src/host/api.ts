@@ -30,7 +30,7 @@ import type {
   SearchRequest,
   SearchResult,
 } from '../shared/contracts.js'
-import { normalizeReasoningLevel, supportsReasoning } from '../shared/reasoning.js'
+import { normalizeReasoningLevel, reasoningLevelsFor } from '../shared/reasoning.js'
 import { canUseStandardMode, MIN_STANDARD_MODE_CONTEXT } from '../shared/model-mode.js'
 import type { ResolvedConfig } from './config.js'
 import { classifyProvenance } from './catalog/provenance.js'
@@ -377,7 +377,7 @@ export function createApiHandler(deps: ApiDependencies): (req: IncomingMessage, 
       && !deps.store.listCategories().includes(request.category)) {
       throw new HttpError(400, 'CATEGORY_NOT_FOUND', `分类「${request.category}」不存在，请先创建`)
     }
-    if (request.reasoningDefault !== undefined && !supportsReasoning(model)) {
+    if (request.reasoningDefault !== undefined && !reasoningLevelsFor(model).includes(request.reasoningDefault)) {
       throw new HttpError(400, 'REASONING_UNSUPPORTED', '这个模型不提供思考档位')
     }
     const patch: Partial<InstalledModel> = {}

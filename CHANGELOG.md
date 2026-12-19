@@ -3,6 +3,128 @@
 All notable changes to `dsh-local-models` are documented here. Versions follow
 [Semantic Versioning](https://semver.org/); the release tag is `v<version>`.
 
+## 1.3.1 — 2026-12-20
+
+Fixes missing thinking controls for Qwen3.5. 1.3.0 recognized only Qwen4, so a
+user who selected Qwen3.5-4B saw no thinking row. 1.3.1 adds Qwen3.5's binary
+`enable_thinking` switch as DSH's native **关 / 开** selector, sends it
+explicitly per request (off by default), and caps Qwen3.5 thinking at 512
+tokens so the answer still fits the default 1024-token reply. Qwen4's four
+levels, Qwen3-VL's exclusion and the 1.3.0 organization/standard-mode work
+are unchanged.
+
+### Added
+
+- **Qwen3.5 thinking selector (关 / 开)** — `reasoningFamily()` in
+  `src/shared/reasoning.ts` now detects `qwen4` and `qwen35` (regex
+  `/qwen[\s._-]*3[\s._-]*5(?!\d)/` on name/family). `reasoningLevelsFor()`
+  returns `['off', 'high']` for Qwen3.5; `reasoningEffortName()` labels its
+  two states 关/开; `isToggleReasoningModel()` is true. `supportsReasoning()`
+  now covers both families, so `resolveModel()` advertises DSH's native
+  reasoning selector with exactly `off` (关) and `high` (开) for Qwen3.5 —
+  no low/medium/high tiers, because Qwen3.5's chat template has no
+  `reasoning_effort` support (`supports_reasoning_effort=false`). A per-model
+  default is set in **整理 / Organize** (关/开 buttons) and exposed as
+  `defaultEffort`; older records default to 关.
+- **`chat_template_kwargs.enable_thinking` wire control** —
+  `OpenAiChatRequest` gets `chat_template_kwargs?: { enable_thinking?: boolean }`.
+  `reasoningRequestFields()` now returns
+  `chat_template_kwargs: { enable_thinking: boolean }` for Qwen3.5: **开 /
+  `high` → true**; 关 / `off`, a legacy/absent default and any tier Qwen3.5
+  does not offer → **explicit `false`**. Explicit false matters because
+  b13146's template/server default is on. Qwen4 keeps `reasoning_effort`
+  (`QWEN4_SERVER_EFFORT`: 关→`none`, 低→`low`, 中→`high`, 高→`xhigh`).
+- **`QWEN35_THINKING_BUDGET = 512`** — Qwen3.5's binary switch has no effort
+  levels. With unlimited thinking and the default `max_tokens = 1024`, a test
+  produced `finish_reason = length`, 1024 completion tokens, ~3,467 chars of
+  `reasoning_content` and empty content (no answer). `buildModelsPreset()`
+  now emits `reasoning-budget = 512` for Qwen3.5 (leaving room for the
+  answer), `reasoning-budget = -1` for Qwen4 and `0` for all other models.
+- **UI and locale copy** — Qwen3.5's Organize default buttons use 关/开 via
+  new locale keys `installed.reasoning.on` / `installed.reasoning.onHint`
+  (en: On); `installed.card.reasoningHint` now says 思考选项 / thinking
+  options instead of 思考强度. The composer's DSH-native selector is what
+  exposes 关/开 to users.
+- **Tests** — two new tests (184 → **186**): `tests/adapter-raw.test.ts`
+  (`Qwen3.5 models expose the binary enable_thinking switch as 关/开
+  efforts`) and `tests/history.test.ts` (`reasoningRequestFields uses the
+  Qwen3.5 binary chat_template_kwargs.enable_thinking switch`). The existing
+  `tests/runtime-unit.test.ts` Qwen4-preset test was extended with Qwen3.5's
+  `reasoning-budget = 512` and no-leak of the Qwen4 low-memory policy (no new
+  test count).
+
+### Changed
+
+- **`/models/update` reasoning validation** — `api.ts` now checks
+  `reasoningLevelsFor(model).includes(reasoningDefault)` rather than just
+  `supportsReasoning(model)`, so a Qwen3.5 request with `low` or `medium` is
+  rejected with `REASONING_UNSUPPORTED`. Qwen3.5 accepts only `off` / `high`;
+  Qwen4 accepts all four.
+- **Docs** — both READMEs, architecture, development, security policy and the
+  new release notes describe 1.3.1; the 1.3.0 changelog entry is kept as the
+  historical record.
+
+### Fixed
+
+- **Qwen3.5 thinking missing from the composer** — 1.3.0 recognized only
+  Qwen4 (`supportsReasoning()` matched `qwen4`), so Qwen3.5-4B showed no
+  thinking row. It now advertises 关/开.
+- **Thinking would otherwise default on** — b13146's Qwen3.5 template/server
+  default is on; every Qwen3.5 request now carries an explicit
+  `enable_thinking: false` unless 开 is chosen (or saved as the default).
+- **Thinking could consume the whole reply** — capping Qwen3.5's
+  `reasoning-budget` at 512 leaves room for an answer under the default 1024
+  `max_tokens`. Live test with budget 512 + `enable_thinking: true`, prompt
+  “用一句话解释为什么天空是蓝色的。”, `max_tokens = 1024`: 9.5 s,
+  `finish_reason = stop`, `reasoning_content` 1816 chars, final content 43
+  chars (complete answer). With `enable_thinking: false`: short direct answer
+  (~0.8 s), no reasoning.
+- **Qwen3-VL still gets no fake options** — unchanged; its template reports
+  `supports_reasoning_effort=false` and `enable_thinking` produced no
+  reasoning.
+
+### Verified
+
+- **Tests — 186 total** (184 in 1.3.0 plus 2 in 1.3.1): **184 passed + 2
+  skipped, 0 failed** on the release machine with no test GGUF environment
+  set. Both skips are the opt-in real-runtime tests. A 186/186 run is not
+  claimed. `adapter-raw` 33 (+1), `history` 15 (+1), `runtime-unit` 17
+  (extended assertion); `store` 5, `catalog-parse` 19, `client.test.mjs` 28,
+  `downloads` 18 and `provenance` 7 are unchanged. Client dictionary checks
+  cover the new locale keys; no pixel-level review of the settings UI or the
+  composer selector was performed (the selector was not visually inspected).
+- `npm run typecheck` passes. The release workflow reruns build, tests and
+  package verification for the `v1.3.1` tag.
+- **Qwen3.5 templates inspected** — all four locally installed GGUF chat
+  templates were read from GGUF metadata: `Qwen3.5-9B` and `Qwen3.5-4B`
+  (unsloth) plus `Huihui-Qwen3.5-9B-abliterated` / `Huihui-Qwen3.5-4B-abliterated`
+  (mradermacher) all contain `enable_thinking` and none contain
+  `reasoning_effort` / `supports_reasoning_effort`.
+- **Qwen3.5 live thinking test** — exercised on **Qwen3.5-4B official**
+  (b13146, **4096-token test context**, `mmproj`, budget 512):
+  `enable_thinking: true` produced
+  `reasoning_content` and a final answer; `enable_thinking: false` produced a
+  short direct answer. The other three templates were inspected only; same
+  family inference is expected, but live thinking was not run on all four.
+- **1.3.0 evidence retained** — the earlier four-model Qwen3.5 light smoke
+  (all replied `在`) and the Qwen4 live run/thinking checks remain 1.3.0
+  results; Qwen3.5 models are still not bundled.
+
+### Limitations
+
+- **Qwen3.5 thinking is a binary switch only** — 关/开 (`off`/`high`); no
+  low/medium/high tiers. The template has no `reasoning_effort` support.
+- **Live Qwen3.5 thinking was exercised on Qwen3.5-4B official only**; the
+  other three templates were inspected, not run with thinking on/off.
+- **Thinking adds latency** (the tested on request took 9.5 s) and reserves a
+  512-token thinking budget on Qwen3.5; output quality is not guaranteed.
+- **Qwen3-VL remains excluded** (no options), and **Qwen4's** four-level
+  mapping and low-memory preset are unchanged.
+- **Qwen3.5 is not bundled**, and the 30 GB UD-IQ4_XS / Strata kit remains
+  download-only and unrun.
+- **No visual review** of the new settings buttons or composer thinking
+  selector; no screenshot-based verification is claimed.
+
 ## 1.3.0 — 2026-12-20
 
 Custom model organization, a thinking-effort selector for Qwen4, a Qwen4-only

@@ -113,6 +113,10 @@ test('Qwen4 presets carry the low-memory Engram and MoE offload policy', () => {
   assert.ok(buildModelsPreset([qwen3vl]).includes('reasoning-budget = 0'), 'no fake effort selector for unverified templates')
   assert.equal(buildModelsPreset([qwen3]).includes('lazy-mode = on'), false)
   assert.equal(buildModelsPreset([qwen3]).includes('reasoning-budget = 0'), true)
+  const qwen35 = makeModel({ id: 'qwen35-test', name: 'Qwen3.5-4B', family: 'Qwen3.5-4B' })
+  const qwen35Preset = buildModelsPreset([qwen35])
+  assert.ok(qwen35Preset.includes('reasoning-budget = 512'), 'Qwen3.5 gets a capped thinking budget so the answer fits in 1024 tokens')
+  assert.equal(qwen35Preset.includes('lazy-mode = on'), false, 'the Qwen4 low-memory policy does not leak to Qwen3.5')
 })
 
 test('buildModelsPreset rejects unsafe ids, duplicates and control characters', () => {
