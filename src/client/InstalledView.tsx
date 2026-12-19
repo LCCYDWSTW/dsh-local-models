@@ -264,9 +264,6 @@ function ModelCard({
   const reasoningSupported = reasoningLevels.length > 0
   const standardAllowed = canUseStandardMode(model.contextWindow)
   const currentReasoning: ReasoningLevel = normalizeReasoningLevel(model.reasoningDefault) ?? 'off'
-  const categoryOptions = model.category !== undefined && !categories.includes(model.category)
-    ? [model.category, ...categories]
-    : categories
   const saveName = (): void => {
     if (busy || trimmedName.length === 0 || trimmedName === model.name) return
     onUpdate(model, { name: trimmedName })
@@ -323,6 +320,48 @@ function ModelCard({
           ? <span className="lm-metaChip" title={t('catalog.detail.license')}>{model.license}</span>
           : null}
       </div>
+      <div className="lm-quickRow">
+        <div className="lm-quickGroup">
+          <span className="lm-quickLabel">{t('installed.card.category')}</span>
+          <div className="lm-choiceChips" role="group" aria-label={t('installed.card.category')}>
+            {categories.map(category => (
+              <button
+                key={category}
+                type="button"
+                className="lm-choiceChip"
+                aria-pressed={model.category === category}
+                disabled={busy || confirming}
+                onClick={() => {
+                  if (model.category !== category) onUpdate(model, { category })
+                }}
+              >
+                {category}
+              </button>
+            ))}
+            <button
+              type="button"
+              className="lm-choiceChip"
+              aria-pressed={!model.category || !categories.includes(model.category)}
+              disabled={busy || confirming}
+              onClick={() => {
+                if (model.category) onUpdate(model, { category: null })
+              }}
+            >
+              {t('installed.uncategorized')}
+            </button>
+          </div>
+        </div>
+        <label className="lm-quickToggle" title={t('installed.card.showInSelectorHint')}>
+          <input
+            type="checkbox"
+            className="lm-check"
+            checked={model.showInSelector !== false}
+            disabled={busy || confirming}
+            onChange={event => onUpdate(model, { showInSelector: event.target.checked })}
+          />
+          <span className="lm-checkLabel">{t('installed.card.showInSelector')}</span>
+        </label>
+      </div>
       {organizing
         ? (
           <div className="lm-organize">
@@ -351,62 +390,31 @@ function ModelCard({
               </button>
             </div>
             <p className="lm-fieldHint lm-organizeHint">{t('installed.card.nameHint')}</p>
-            <div className="lm-organizeRow">
-              <label className="lm-field lm-organizeGrow" htmlFor={`lm-category-${model.id}`}>
-                <span className="lm-label">{t('installed.card.category')}</span>
-                <select
-                  id={`lm-category-${model.id}`}
-                  className="lm-select"
-                  value={model.category ?? ''}
-                  disabled={busy || confirming}
-                  onChange={event => {
-                    const category = event.target.value
-                    onUpdate(model, { category: category === '' ? null : category })
-                  }}
-                >
-                  <option value="">{t('installed.uncategorized')}</option>
-                  {categoryOptions.map(category => <option key={category} value={category}>{category}</option>)}
-                </select>
-              </label>
-              {reasoningSupported
-                ? (
-                  <div className="lm-field lm-organizeGrow">
-                    <span className="lm-label">{t('installed.card.defaultReasoning')}</span>
-                    <div className="lm-modeSeg" role="group" aria-label={t('installed.card.defaultReasoning')}>
-                      {reasoningLevels.map(level => (
-                        <button
-                          key={level}
-                          type="button"
-                          className="lm-modeBtn"
-                          aria-pressed={currentReasoning === level}
-                          disabled={busy || confirming}
-                          title={t(REASONING_HINT_KEYS[level])}
-                          onClick={() => {
-                            if (currentReasoning !== level) onUpdate(model, { reasoningDefault: level })
-                          }}
-                        >
-                          {t(REASONING_LABEL_KEYS[level])}
-                        </button>
-                      ))}
-                    </div>
+            {reasoningSupported
+              ? (
+                <div className="lm-field">
+                  <span className="lm-label">{t('installed.card.defaultReasoning')}</span>
+                  <div className="lm-modeSeg" role="group" aria-label={t('installed.card.defaultReasoning')}>
+                    {reasoningLevels.map(level => (
+                      <button
+                        key={level}
+                        type="button"
+                        className="lm-modeBtn"
+                        aria-pressed={currentReasoning === level}
+                        disabled={busy || confirming}
+                        title={t(REASONING_HINT_KEYS[level])}
+                        onClick={() => {
+                          if (currentReasoning !== level) onUpdate(model, { reasoningDefault: level })
+                        }}
+                      >
+                        {t(REASONING_LABEL_KEYS[level])}
+                      </button>
+                    ))}
                   </div>
-                )
-                : null}
-            </div>
-            {reasoningSupported ? <p className="lm-fieldHint lm-organizeHint">{t('installed.card.reasoningHint')}</p> : null}
-            <label className="lm-checkRow">
-              <input
-                type="checkbox"
-                className="lm-check"
-                checked={model.showInSelector !== false}
-                disabled={busy || confirming}
-                onChange={event => onUpdate(model, { showInSelector: event.target.checked })}
-              />
-              <span className="lm-checkText">
-                <span className="lm-checkLabel">{t('installed.card.showInSelector')}</span>
-                <span className="lm-fieldHint">{t('installed.card.showInSelectorHint')}</span>
-              </span>
-            </label>
+                  <p className="lm-fieldHint lm-organizeHint">{t('installed.card.reasoningHint')}</p>
+                </div>
+              )
+              : null}
           </div>
         )
         : null}
