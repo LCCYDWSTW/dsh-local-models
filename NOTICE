@@ -3,22 +3,22 @@ dsh-local-models — third-party notices
 
 This is an independent community plugin for DeepSeek Harness (DSH). It is not
 affiliated with, endorsed by, or supported by DeepSeek, Hugging Face,
-ModelScope, the llama.cpp project, or any model publisher. Names of model
-families and services are used only to identify them; all trademarks remain
-the property of their respective owners.
+ModelScope, the llama.cpp project, Unsloth, wiseaser, the Strata project, or
+any model publisher. Names of model families and services are used only to
+identify them; all trademarks remain the property of their respective owners.
 
 Source labels shown in the model library (publisher, original model vendor,
 and Official / Third-party) are informational, rule-based hints. They are not
 a certification, endorsement or quality rating, and do not imply any
 partnership with or verification by the named vendor or by this project.
 
-No model weights or vision projectors (`mmproj`) are distributed in this
-repository or in its npm package. Models are downloaded directly from Hugging
-Face or ModelScope only when a user chooses to download one, and remain
-governed by their own licenses and acceptable-use terms. A paired projector
-from the same repository is downloaded with a vision model. Gated models
-require the user to accept those terms on the source site; this plugin does
-not accept them on the user's behalf.
+No model weights, vision projectors (`mmproj`) or attached asset-bundle files
+are distributed in this repository or in its npm package. Models are
+downloaded directly from Hugging Face or ModelScope only when a user chooses
+to download one, and remain governed by their own licenses and acceptable-use
+terms. A paired projector from the same repository is downloaded with a vision
+model. Gated models require the user to accept those terms on the source site;
+this plugin does not accept them on the user's behalf.
 
 Host application
 ----------------
@@ -60,5 +60,29 @@ metadata (repository id, revision, file names, sizes, SHA-256 digests, and
 license metadata) and a brief description. It does not store or redistribute
 weights. Descriptions are summaries written for this plugin, not copies of
 upstream model cards.
+
+Attached asset bundle (Qwen4 Strata 8GB kit)
+--------------------------------------------
+
+The optional preset in src/host/bundles.ts is a download-only list of raw
+upstream files; no part of the kit is distributed in this repository or npm
+package. When a user's data directory already contains the preset folder
+qwen4-8gb-strata/, the plugin may adopt it once and download and verify the
+following from pinned upstream URLs:
+
+• unsloth/Qwen4-35B-A3B-GGUF — the UD-IQ4_XS shards, the MTP Q8_0 head and
+  mmproj-F16. The MTP file, mmproj and shard 2 come from https://hf-mirror.com;
+  shard 1 comes from https://www.modelscope.cn. These files remain under the
+  upstream model's license and acceptable-use terms.
+• Niko1221/Strata GitHub release v0.2.34 (https://github.com/Niko1221/Strata)
+  — the Windows CUDA 13 engine archive and the Strata installer. These are
+  third-party binaries/archives, remain under their own upstream licenses and
+  terms, and are not executed, extracted or installed by this plugin.
+
+The plugin only downloads and checks pinned byte sizes and SHA-256 digests.
+It does not install, run or endorse Strata or Qwen4, and does not claim that
+the kit runs on any particular hardware. "wiseaser" refers to the community
+8 GB VRAM benchmark route; this project is independent of wiseaser, Unsloth,
+the Strata project and the Qwen model publisher.
 
 The full text of the MIT license is available in LICENSE.

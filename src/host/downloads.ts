@@ -1,7 +1,9 @@
 /**
  * DownloadManager — durable, resumable GGUF downloads.
  *
- * - One worker at a time (concurrency 1); tasks persist to downloads.json.
+ * - Model downloads run one at a time; preset asset bundles use one separate
+ *   lane (so a model and a bundle may transfer together, at most 2 total).
+ *   Tasks persist to downloads.json.
  * - A repo download follows a pinned CatalogDownloadPlan (files + SHA-256) and
  *   may fall back across pinned upstreams (e.g. HF → ModelScope for curated).
  * - A direct URL download accepts http(s), optional SHA-256, and verifies that
@@ -35,6 +37,7 @@ import { isSafeRelativePath, normalizeRelativePath } from './catalog.js'
 import { errorMessage } from './catalog/errors.js'
 import { DEFAULT_USER_AGENT, sleep } from './catalog/http.js'
 import { isCommitSha, isSha256Hex } from './catalog/paths.js'
+import { BUNDLE_PRESETS, type BundleFilePlan, type BundlePreset } from './bundles.js'
 import type { ResolvedConfig } from './config.js'
 import type { Logger } from './runtime-contract.js'
 import { ModelStore, readJson, slugify, writeJsonAtomic } from './store.js'
@@ -60,6 +63,8 @@ export interface DownloadManagerOptions {
   connectTimeoutMs?: number
   /** Time allowed with no body bytes before a read is considered stalled. Default 45s. */
   idleTimeoutMs?: number
+  /** Preset bundles eligible for one-time adoption from an existing folder. */
+  bundles?: readonly BundlePreset[]
 }
 
 /** User-facing error from the download layer (has a stable `code`). */
@@ -100,6 +105,7 @@ class SourceDownloadError extends Error {
 type StoredPlan =
   | { kind: 'repo'; plan: CatalogDownloadPlan }
   | { kind: 'url'; url: string; fileName: string; name: string; sha256?: string; expectedSize?: number }
+  | { kind: 'bundle'; bundleId: string; targetDir: string; files: BundleFilePlan[] }
 
 interface PersistedTask extends DownloadTask {
   plan?: StoredPlan
@@ -255,10 +261,12 @@ export class DownloadManager {
   private readonly maxAttempts: number
   private readonly connectTimeoutMs: number
   private readonly idleTimeoutMs: number
+  private readonly bundles: readonly BundlePreset[]
   private readonly tasks = new Map<string, InternalEntry>()
   private readonly abortReasons = new Map<string, AbortReason>()
   private readonly runs = new Map<string, Promise<void>>()
   private current: Promise<void> | null = null
+  private currentBundle: Promise<void> | null = null
   private writeChain: Promise<void> = Promise.resolve()
   private initialized = false
   private disposed = false
@@ -277,6 +285,7 @@ export class DownloadManager {
     this.maxAttempts = Math.max(1, Math.floor(options.maxAttempts ?? 3))
     this.connectTimeoutMs = Math.max(100, options.connectTimeoutMs ?? 15_000)
     this.idleTimeoutMs = Math.max(100, options.idleTimeoutMs ?? 45_000)
+    this.bundles = options.bundles ?? BUNDLE_PRESETS
   }
 
   // ------------------------------------------------------------------ setup
@@ -296,6 +305,7 @@ export class DownloadManager {
         this.log?.info?.(`[downloads] 恢复任务 ${entry.task.name}（${statusLabel(entry.task.status)}）`)
       }
     }
+    await this.adoptPresentBundles()
     for (const entry of this.tasks.values()) await this.refreshProgressFromPartials(entry)
     this.initialized = true
     await this.persist()
@@ -366,6 +376,45 @@ export class DownloadManager {
   private validateStoredPlan(raw: unknown): StoredPlan | undefined {
     if (raw === null || typeof raw !== 'object') return undefined
     const value = raw as Record<string, unknown>
+    if (value.kind === 'bundle') {
+      if (typeof value.bundleId !== 'string' || !/^[a-z0-9][a-z0-9-]{1,60}$/.test(value.bundleId)) return undefined
+      if (typeof value.targetDir !== 'string' || !isSafeRelativePath(value.targetDir)) return undefined
+      let targetDir: string
+      try {
+        targetDir = this.bundleRoot(value.targetDir)
+      } catch {
+        return undefined
+      }
+      if (!Array.isArray(value.files) || value.files.length === 0 || value.files.length > 64) return undefined
+      const files: BundleFilePlan[] = []
+      const seen = new Set<string>()
+      for (const rawFile of value.files) {
+        if (rawFile === null || typeof rawFile !== 'object') return undefined
+        const file = rawFile as Record<string, unknown>
+        if (typeof file.path !== 'string' || !isSafeRelativePath(file.path)) return undefined
+        const rel = normalizeRelativePath(file.path)
+        const key = rel.toLowerCase()
+        if (seen.has(key)) return undefined
+        seen.add(key)
+        if (!Number.isFinite(file.sizeBytes) || (file.sizeBytes as number) <= 0) return undefined
+        if (typeof file.sha256 !== 'string' || !isSha256Hex(file.sha256)) return undefined
+        if (typeof file.url !== 'string' || !file.url.trim()) return undefined
+        let parsed: URL
+        try {
+          parsed = new URL(file.url)
+        } catch {
+          return undefined
+        }
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined
+        if (parsed.username || parsed.password) return undefined
+        // The target must stay inside the bundle directory, even after normalization.
+        const resolved = path.resolve(targetDir, rel)
+        const check = path.relative(targetDir, resolved)
+        if (check === '' || check.startsWith('..') || path.isAbsolute(check)) return undefined
+        files.push({ path: rel, url: file.url.trim(), sizeBytes: file.sizeBytes as number, sha256: file.sha256.toLowerCase() })
+      }
+      return { kind: 'bundle', bundleId: value.bundleId, targetDir: normalizeRelativePath(value.targetDir), files }
+    }
     if (value.kind === 'url') {
       const url = typeof value.url === 'string' ? value.url.trim() : ''
       try {
@@ -444,6 +493,7 @@ export class DownloadManager {
   private dedupeKeyFor(plan: StoredPlan | undefined): string {
     if (plan?.kind === 'repo') return `repo:${plan.plan.source}:${plan.plan.repoId.toLowerCase()}:${plan.plan.quant.toLowerCase()}`
     if (plan?.kind === 'url') return `url:${plan.url}:${plan.sha256 ?? ''}`
+    if (plan?.kind === 'bundle') return `bundle:${plan.bundleId}`
     return `task:${randomUUID()}`
   }
 
@@ -461,14 +511,17 @@ export class DownloadManager {
     let downloaded = 0
     for (let i = 0; i < files.length; i += 1) {
       const expected = files[i]!.sizeBytes
-      const st = await statOrNull(this.partPath(task.id, i))
+      const st = await statOrNull(this.downloadPathFor(entry, i))
       if (st === null) continue
       if (expected > 0 && st.size >= expected) {
         done += 1
         downloaded += expected
       } else if (st.size > 0) {
         downloaded += expected > 0 ? Math.min(st.size, expected) : st.size
-        break
+        // Sequential repo/url transfers only ever have the first incomplete
+        // file on disk. Bundles may resume non-adjacent files (legacy partials),
+        // so keep counting every file's on-disk bytes.
+        if (entry.plan?.kind !== 'bundle') break
       }
     }
     if (task.totalBytes > 0) task.downloadedBytes = Math.min(task.totalBytes, downloaded)
@@ -479,6 +532,14 @@ export class DownloadManager {
   private filesForEntry(entry: InternalEntry): DownloadFile[] {
     const plan = entry.plan
     if (plan === undefined) return []
+    if (plan.kind === 'bundle') {
+      return plan.files.map(file => ({
+        path: normalizeRelativePath(file.path),
+        sizeBytes: file.sizeBytes,
+        sha256: file.sha256.toLowerCase(),
+        role: 'model' as const,
+      }))
+    }
     if (plan.kind === 'repo') {
       return plan.plan.files.map(file => ({
         path: normalizeRelativePath(file.path),
@@ -498,6 +559,119 @@ export class DownloadManager {
   private async cleanupPartial(taskId: string): Promise<void> {
     if (!/^[A-Za-z0-9_-]{8,80}$/.test(taskId)) return
     await rm(path.join(this.store.partialDir, taskId), { recursive: true, force: true }).catch(() => undefined)
+  }
+
+  /**
+   * Absolute directory for a bundle target. Targets are relative to the data
+   * directory and may not overlap the model store, transfers or metadata.
+   */
+  private bundleRoot(targetDir: string): string {
+    const dataRoot = path.resolve(this.store.dataDir)
+    const root = path.resolve(dataRoot, targetDir)
+    const rel = path.relative(dataRoot, root)
+    if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel) || !isSafeRelativePath(targetDir)) {
+      throw new DownloadError('invalid_plan', '附加下载的目标目录不在数据目录内，已拒绝。')
+    }
+    const top = rel.split(path.sep)[0]!.toLowerCase()
+    if (['models', 'partial', 'downloads', 'logs', 'runtime'].includes(top)) {
+      throw new DownloadError('invalid_plan', '附加下载不能写入模型、临时文件或元数据目录。')
+    }
+    return root
+  }
+
+  private bundleFilePath(plan: Extract<StoredPlan, { kind: 'bundle' }>, relative: string): string {
+    const root = this.bundleRoot(plan.targetDir)
+    const rel = normalizeRelativePath(relative)
+    const dest = path.resolve(root, rel)
+    const check = path.relative(root, dest)
+    if (check === '' || check.startsWith('..') || path.isAbsolute(check)) {
+      throw new DownloadError('invalid_plan', '附加下载的文件路径越界，已拒绝。')
+    }
+    return dest
+  }
+
+  /** Active on-disk path for a file: bundle targets live in place, models in partial/. */
+  private downloadPathFor(entry: InternalEntry, index: number): string {
+    const plan = entry.plan
+    if (plan?.kind === 'bundle') {
+      const file = plan.files[index]
+      if (file === undefined) throw new DownloadError('invalid_plan', '附加下载计划缺少对应的文件。')
+      return this.bundleFilePath(plan, file.path)
+    }
+    return this.partPath(entry.task.id, index)
+  }
+
+  /**
+   * Adopt a pre-existing preset folder (for example the Qwen4 Strata kit that
+   * was first fetched beside the plugin) as one normal download task. Each
+   * preset is adopted at most once; dismissing the completed task or cancelling
+   * it does not recreate it on the next start.
+   */
+  private async adoptPresentBundles(): Promise<void> {
+    const markerFile = path.join(this.store.downloadsDir, 'bundles.json')
+    const raw = await readJson<{ adopted?: unknown }>(markerFile, { adopted: [] })
+    const adopted = new Set((Array.isArray(raw.adopted) ? raw.adopted : []).filter((id): id is string => typeof id === 'string'))
+    let changed = false
+    for (const preset of this.bundles) {
+      if (adopted.has(preset.id)) continue
+      let root: string
+      try {
+        root = this.bundleRoot(preset.targetDir)
+      } catch {
+        continue
+      }
+      if (!existsSync(root)) continue
+      if (!this.tasks.has(preset.taskId) && ![...this.tasks.values()].some(entry => entry.plan?.kind === 'bundle' && entry.plan.bundleId === preset.id)) {
+        const plan: StoredPlan = {
+          kind: 'bundle',
+          bundleId: preset.id,
+          targetDir: normalizeRelativePath(preset.targetDir),
+          files: preset.files.map(file => ({ ...file, path: normalizeRelativePath(file.path), sha256: file.sha256.toLowerCase() })),
+        }
+        const files = preset.files
+        const totalBytes = files.reduce((sum, file) => sum + file.sizeBytes, 0)
+        const timestamp = nowIso()
+        const task: DownloadTask = {
+          id: preset.taskId,
+          modelId: preset.modelId,
+          name: preset.name,
+          source: preset.source,
+          quant: preset.quant,
+          vendor: preset.vendor,
+          description: preset.description,
+          totalBytes,
+          downloadedBytes: 0,
+          status: 'queued',
+          phase: '准备下载…',
+          createdAt: timestamp,
+          updatedAt: timestamp,
+          filesTotal: files.length,
+          filesDone: 0,
+        }
+        this.tasks.set(task.id, { task, dedupeKey: this.dedupeKeyFor(plan), plan })
+        this.log?.info?.(`[downloads] 已接入附加下载任务：${task.name}（${files.length} 个文件）`)
+      }
+      adopted.add(preset.id)
+      changed = true
+    }
+    if (changed) await writeJsonAtomic(markerFile, { version: 1, adopted: [...adopted] })
+  }
+
+  /**
+   * Cancel removes only unfinished bundle files; complete files are kept (the
+   * user may already have extracted/installed the engine or reused the kit).
+   */
+  private async cleanupBundlePartials(plan: StoredPlan | undefined): Promise<void> {
+    if (plan?.kind !== 'bundle') return
+    for (const file of plan.files) {
+      try {
+        const dest = this.bundleFilePath(plan, file.path)
+        const st = await statOrNull(dest)
+        if (st !== null && st.size < file.sizeBytes) await rm(dest, { force: true }).catch(() => undefined)
+      } catch {
+        /* never let cleanup hide the task result */
+      }
+    }
   }
 
   // ------------------------------------------------------------- persistence
@@ -530,18 +704,29 @@ export class DownloadManager {
 
   // --------------------------------------------------------------- scheduling
 
-  private nextQueued(): InternalEntry | undefined {
+  private nextQueued(lane: 'model' | 'bundle'): InternalEntry | undefined {
     for (const entry of this.tasks.values()) {
-      if (entry.task.status === 'queued') return entry
+      if (entry.task.status !== 'queued') continue
+      const isBundle = entry.plan?.kind === 'bundle'
+      if (lane === 'bundle' ? isBundle : !isBundle) return entry
     }
     return undefined
   }
 
-  /** Start the next queued task if the single worker is free. */
+  /** Start queued work in each free lane: one model download and one bundle. */
   private pump(): void {
-    if (this.disposed || this.current !== null) return
-    const next = this.nextQueued()
-    if (next === undefined) return
+    if (this.disposed) return
+    if (this.current === null) {
+      const next = this.nextQueued('model')
+      if (next !== undefined) this.startTask(next, 'model')
+    }
+    if (this.currentBundle === null) {
+      const next = this.nextQueued('bundle')
+      if (next !== undefined) this.startTask(next, 'bundle')
+    }
+  }
+
+  private startTask(next: InternalEntry, lane: 'model' | 'bundle'): void {
     const id = next.task.id
     const run = this.runTask(next)
       .catch(error => {
@@ -549,18 +734,23 @@ export class DownloadManager {
       })
       .finally(() => {
         this.runs.delete(id)
-        if (this.current === run) this.current = null
+        if (lane === 'bundle') {
+          if (this.currentBundle === run) this.currentBundle = null
+        } else if (this.current === run) {
+          this.current = null
+        }
         if (!this.disposed) this.pump()
       })
     this.runs.set(id, run)
-    this.current = run
+    if (lane === 'bundle') this.currentBundle = run
+    else this.current = run
   }
 
   /** Wait until no task is running or queued (paused/error/completed are idle). */
   async waitForIdle(timeoutMs = 30_000): Promise<void> {
     const started = Date.now()
     for (;;) {
-      if (this.current === null && this.nextQueued() === undefined) return
+      if (this.current === null && this.currentBundle === null && this.nextQueued('model') === undefined && this.nextQueued('bundle') === undefined) return
       if (Date.now() - started > timeoutMs) throw new Error('等待下载任务空闲超时')
       await sleep(10)
     }
@@ -748,12 +938,14 @@ export class DownloadManager {
       }
       case 'cancel': {
         if (task.status === 'completed') throw new DownloadError('invalid_state', '已完成的下载不能取消；如需移除记录，请使用 dismiss。')
+        const cancelledPlan = entry.plan
         this.abortReasons.set(id, 'cancel')
         entry.controller?.abort()
         this.tasks.delete(id)
         const running = this.runs.get(id)
         if (running !== undefined) await running.catch(() => undefined)
         await this.cleanupPartial(id)
+        await this.cleanupBundlePartials(cancelledPlan)
         this.abortReasons.delete(id)
         await this.persist()
         return { message: '已取消下载并清理临时文件' }
@@ -951,6 +1143,26 @@ export class DownloadManager {
       this.throwIfAborted(signal)
       if (!this.tasks.has(task.id)) throw new AbortedError()
 
+      // Asset bundles are downloaded and verified in place beside the model
+      // store. They are not registered as an InstalledModel and never toggle
+      // the local-models provider.
+      if (plan.kind === 'bundle') {
+        task.status = 'completed'
+        task.phase = '已完成'
+        task.error = undefined
+        task.totalBytes = files.reduce((sum, file) => sum + file.sizeBytes, 0)
+        task.downloadedBytes = task.totalBytes
+        task.filesDone = task.filesTotal
+        task.bytesPerSecond = undefined
+        task.etaSeconds = undefined
+        task.updatedAt = nowIso()
+        entry.plan = undefined
+        await this.persist().catch(() => undefined)
+        await this.cleanupPartial(task.id)
+        this.log?.info?.(`[downloads] 附加套件已下载并校验完成：${task.name}（${plan.bundleId}）`)
+        return
+      }
+
       task.phase = '正在安装…'
       task.updatedAt = nowIso()
       await this.persist().catch(() => undefined)
@@ -1060,7 +1272,7 @@ export class DownloadManager {
     const { entry, plan, signal } = ctx
     const task = entry.task
     const file = ctx.files[fileIndex]!
-    const partial = this.partPath(task.id, fileIndex)
+    const partial = this.downloadPathFor(entry, fileIndex)
     await mkdir(path.dirname(partial), { recursive: true })
     const sourceCount = plan.kind === 'repo' ? plan.plan.sources.length : 1
     let lastError: Error | undefined
@@ -1119,6 +1331,8 @@ export class DownloadManager {
       )
       originUrl = request.url
       authHeaders = request.headers
+    } else if (plan.kind === 'bundle') {
+      originUrl = plan.files[fileIndex]!.url
     } else {
       originUrl = plan.url
     }
@@ -1338,7 +1552,7 @@ export class DownloadManager {
       this.throwIfAborted(signal)
       if (!this.tasks.has(task.id)) throw new AbortedError()
       const file = ctx.files[i]!
-      const partial = this.partPath(task.id, i)
+      const partial = this.downloadPathFor(entry, i)
       task.phase = ctx.files.length > 1 ? `校验 ${i + 1}/${ctx.files.length}：${path.basename(file.path)}` : `校验：${path.basename(file.path)}`
       task.updatedAt = nowIso()
       const st = await statOrNull(partial)
@@ -1350,7 +1564,9 @@ export class DownloadManager {
       }
       // Every projector and the first primary model file must carry the GGUF
       // magic; later shards of a split model keep the legacy check-once rule.
-      const needsMagicCheck = file.role === 'mmproj' || (!checkedModelMagic && file.role === 'model')
+      // Bundles carry tar.gz installers and raw MTP/engine assets as well as
+      // GGUF files; their SHA-256 pins are the integrity gate, not GGUF magic.
+      const needsMagicCheck = ctx.plan.kind !== 'bundle' && (file.role === 'mmproj' || (!checkedModelMagic && file.role === 'model'))
       if (needsMagicCheck) {
         const magic = await readMagic(partial)
         if (magic !== 'GGUF') {

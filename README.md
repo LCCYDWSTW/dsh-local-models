@@ -11,11 +11,11 @@ Local GGUF models for DeepSeek Harness: search, download, run, and chat with the
 
 ## What it is
 
-`dsh-local-models` adds a **Settings → Local models** page to [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) and a native DSH LLM provider called `local-models`. From that page you can search a pinned curated list, Hugging Face or ModelScope, download a GGUF quantization with resume and checksum verification, import an existing `.gguf` file, and start or stop a model on a llama.cpp `llama-server` runtime managed by the plugin. Since **1.2.0** it also runs **local vision GGUF models**: a model paired with a vision projector (`mmproj`) can accept image attachments in a normal DSH conversation and answer them on this machine.
+`dsh-local-models` adds a **Settings → Local models** page to [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) and a native DSH LLM provider called `local-models`. From that page you can search a pinned curated list, Hugging Face or ModelScope, download a GGUF quantization with resume and checksum verification, import an existing `.gguf` file, and start or stop a model on a llama.cpp `llama-server` runtime managed by the plugin. Since **1.2.0** it also runs **local vision GGUF models**: a model paired with a vision projector (`mmproj`) can accept image attachments in a normal DSH conversation and answer them on this machine. **1.2.1** adds a download-only **attached asset-bundle** task for the community Qwen4-35B-A3B Strata 8GB kit — it appears in the download list but is not a model (see [Attached asset bundles](#attached-asset-bundles)).
 
 Installed models are advertised through DSH's own LLM registry, so they show up in the normal model selector in the composer and in the `/model` popup — there is no separate chat window. Prompts and image attachments go only to the local runtime: no cloud API key is needed for a local model, and the plugin sends no telemetry.
 
-The plugin is a DSH **bundle**: the Host half registers the LLM adapter and the settings API, and the browser half registers one settings section. Model weights, vision projectors and the llama.cpp runtime are never shipped in this repository or package; they are downloaded only when you ask for them.
+The plugin is a DSH **bundle**: the Host half registers the LLM adapter and the settings API, and the browser half registers one settings section. Model weights, vision projectors, the llama.cpp runtime and the optional attached bundle files are never shipped in this repository or package; they are downloaded only on demand.
 
 ## Features
 
@@ -24,7 +24,8 @@ The plugin is a DSH **bundle**: the Host half registers the LLM adapter and the 
 - **Live discovery** — search public Hugging Face and ModelScope repositories (text and vision: GGUF repos in the `image-text-to-text` / `visual-question-answering` pipelines are accepted), inspect a repository and its GGUF files, group quantizations (including multi-part shards, with a vision variant listing and counting its auto-paired `mmproj`), filter the current results by publisher in a compact dropdown, and see license metadata before downloading. Results and details show the **publisher** (repository owner) plus an **Official** or **Third-party** badge and the original model vendor when it differs; a short legend explains the distinction. See [How to tell official, third-party and community uploads](#how-to-tell-official-third-party-and-community-uploads).
 - **Source provenance (1.2.0)** — every catalog result is classified into an original model vendor (`modelVendor`), a repository publisher (`publisher`, the owner/upload account), and a publisher kind: `official` only when the owner is that vendor's recognized official account, otherwise `community` (third-party quantizers, labs, individuals, and unrecognized brands). The Publisher dropdown filters by repository owner for every source. These are built-in recognition rules, not platform certification or a quality rating. *Vision* badges remain a separate, capability-only signal.
 - **Minimum memory hint (1.2.0)** — catalog cards, details and every quantization row show a lower-bound estimate based on file size (including a paired `mmproj`): `sizeBytes + max(sizeBytes × 0.15, 768 MiB)`, compared against the machine's VRAM (or system RAM when no VRAM is reported). Oversized choices get a warning chip, but nothing is blocked or changed.
-- **Safe, resumable downloads** — one queue, persisted across restarts, HTTP `Range` resume (`206` is validated, a `200` restarts only that file), pause/resume/cancel/retry/dismiss, size + SHA-256 + `GGUF` header checks, manual redirect following with per-origin auth, and a direct-URL mode with optional SHA-256. A vision variant is a multi-file download: the main model and its paired `mmproj` are downloaded, verified and installed together.
+- **Attached asset bundles (1.2.1)** — a download-only preset can appear in the same task list as models without becoming one. The first preset is the **Qwen4-35B-A3B Strata 8GB kit**: six pinned files (35,580,272,742 bytes ≈ 33.14 GiB) — the Unsloth `UD-IQ4_XS` shards, the `MTP` `Q8_0` draft head, `mmproj-F16`, and the Strata Windows CUDA 13 engine archive and installer — downloaded into `<dataDir>/qwen4-8gb-strata/`. An existing preset folder is adopted once at startup; complete files are skipped, partial files resume with HTTP Range, and every file is checked against its pinned size + SHA-256 (no `GGUF` magic is required). Bundle files are never moved into `models/` or offered to the model selector. See [Attached asset bundles](#attached-asset-bundles).
+- **Safe, resumable downloads** — persisted across restarts, HTTP `Range` resume (`206` is validated, a `200` restarts only that file), pause/resume/cancel/retry/dismiss, size + SHA-256 + `GGUF` header checks for model files, manual redirect following with per-origin auth, and a direct-URL mode with optional SHA-256. A vision variant is a multi-file download: the main model and its paired `mmproj` are downloaded, verified and installed together. Model downloads run one at a time; an attached asset bundle uses one separate transfer lane and is verified by exact size + SHA-256 without the `GGUF` requirement.
 - **Managed llama.cpp runtime** — one-click install of the pinned official llama.cpp release **b13146** for Windows x64, Linux x64 and macOS arm64/x64: manifest-pinned asset URLs, byte length and SHA-256 checked before extraction, path-safe zip/tar.gz extraction, staged atomic replacement and no admin rights. An existing `llama-server` (detected or configured) can be used instead; build b12823 drove the verified load/chat run, and build b13146 was installed and checked with `--version`.
 - **Router lifecycle** — a single lazily started `llama-server` router serves all installed models; start/stop a model, reload the preset after changes, load on first chat use, poll state, and release VRAM deterministically (including the whole child process tree).
 - **Native LLM adapter** — streaming text, reasoning parts, tool calls/results and token usage, with exactly one terminal `finish` chunk even on errors or cancellation.
@@ -40,20 +41,23 @@ The plugin is a DSH **bundle**: the Host half registers the LLM adapter and the 
 - **Node.js ≥ 22.19** is required by the package; the CI workflow and the verified build use **Node 24**.
 - A 64-bit platform covered by the runtime installer (see the table below), or a compatible `llama-server` you install yourself.
 - **pnpm** for installing the plugin from the CLI (DSH Desktop/Web's Plugins page uses the package manager supplied by DSH).
-- **GGUF text models** and **vision GGUF models with a paired `mmproj` projector** are supported (architectures supported by llama.cpp). Audio/video input, image editing or generation, training and fine-tuning are out of scope for 1.2.0.
+- **GGUF text models** and **vision GGUF models with a paired `mmproj` projector** are supported (architectures supported by llama.cpp). Audio/video input, image editing or generation, training and fine-tuning are out of scope for 1.2.1.
+- **Attached asset bundles (1.2.1)** are download-only; the one preset contains Strata Windows CUDA 13 kit files, but the plugin does not install or run Strata and does not load Qwen4 through `llama-server`. See [Attached asset bundles](#attached-asset-bundles).
 
 **Tested in a real app**
 
 - **Windows 11 x64 + NVIDIA GeForce RTX 4060 Laptop GPU (8 GB VRAM)** with DSH Desktop 0.3.0-rc.3, exercised through the real plugin API: the plugin was installed from an absolute local directory and enabled; the *Local models* settings section registered live; the curated catalog exposed all 10 entries; a real ModelScope search succeeded; a local Qwen3-1.7B GGUF was imported by reference and went through start → chat → stop on the managed `llama-server` router (build b12823); the curated Qwen2.5-0.5B-Instruct download (491 MB) was fetched through the ModelScope fallback and passed the size, SHA-256 and GGUF checks; pause/resume and mode switching worked; deleting an external import kept the original file, and re-importing it worked. The pinned b13146 runtime installed successfully and passed its `--version` check; it was not used for a chat run. **b12823** (`$DSH_HOME/tools/llama-b12823`) drove the actual load/chat run, while **b13146** (`<dataDir>/runtime/llama-b13146`) was installed and verified with `--version`.
 - **Real vision inference (SmolVLM only)** — on the same Windows 11 + RTX 4060 8 GB machine, build **b12823** loaded `SmolVLM-256M-Instruct-Q8_0.gguf` together with `mmproj-SmolVLM-256M-Instruct-Q8_0.gguf` through the real runtime preset (`mmproj = …`) and `POST /v1/chat/completions`. A red-background image showing **42** was answered with **“42”** and its background with **“Red”**; plain-text chat also worked. After loading, about **393 MiB** of VRAM was in use (Windows Task Manager), returning to about **10 MiB** after unload. **Qwen2.5-VL-3B-Instruct was not run on real hardware this round** — only its metadata and files are pinned on both hubs in the same format.
+- **Attached bundle adoption (download only)** — on the same Windows 11 x64 machine, an existing `<dataDir>/qwen4-8gb-strata/` folder was adopted as task `bundle-qwen4-strata-8gb` when the plugin reloaded; the log showed `已接入附加下载任务：Qwen4-35B-A3B · Strata 8GB 套件（6 个文件）`. The bundle and a Qwen4 Q4_K_M model download ran concurrently (one model lane + one bundle lane). At the point checked, 2/6 files were complete — the engine archive and installer, both SHA-256-matched to the pinned values — and the MTP file had resumed via HTTP Range and was growing. This exercised the download/verification task only: the kit was not run, and no model was installed from it.
 - **Source classification on real search results** — the reported `Qwen4-35B-A3B` case was re-checked against live search: repositories from `unsloth`, `ggml-org`, `strata-engine`, `liu19750505`, `ISTA-DASLab` and `ukisai` were classified as `modelVendor: Qwen` with `publisherKind: community`; only a `Qwen/...` owner would be `official`. Similarly `unsloth/gemma-3-1b-it-GGUF` → Google/community, `google/gemma…` → official, `ggml-org/SmolVLM…` → Hugging Face/community, `HuggingFaceTB/SmolVLM…` → official. Of the 10 curated entries only the two `Qwen/...` ones are `official`; the other eight are `community`.
-- The automated suite runs offline against local mock servers (plus opt-in real-runtime integration tests that need real GGUF models and `llama-server`). On that Windows machine, with all optional real models configured, the full local suite passed **175/175 tests** — including the text runtime integration and the SmolVLM real-image integration (`tests/vision.test.ts`: DSH adapter → attachment reader → real llama-server with `mmproj`). In CI, where no test models are configured, both real-runtime integration tests are skipped: **173 passed + 2 skipped**.
+- The automated suite runs offline against local mock servers (plus opt-in real-runtime integration tests that need real GGUF models and `llama-server`). On that Windows machine, with all optional real models configured, the full local suite passed **177/177 tests** — including the text runtime integration, the SmolVLM real-image integration (`tests/vision.test.ts`: DSH adapter → attachment reader → real llama-server with `mmproj`) and two new bundle tests in `tests/downloads.test.ts` (18 tests there in total: one-time adoption/resume/verification/no-install, and the six-file preset pin). In CI, where no test models are configured, both real-runtime integration tests are skipped: **175 passed + 2 skipped**.
 - The settings UI is covered by client logic/copy tests; no pixel-level, screenshot-by-screenshot visual review is claimed for this release.
 
 **Not verified end-to-end**
 
 - **macOS and Linux** were not run end-to-end on real hardware. Their runtime installer paths have unit tests and a real macOS archive extraction was validated, but a full application/chat session was not exercised there.
 - GPU backends other than the pinned assets (for example CUDA builds) and other runtimes (Ollama, LM Studio, node-llama-cpp) are not integrated. You can point `runtime.executable` at another `llama-server` build that supports the router API.
+- **The attached Qwen4 Strata kit was not run.** The plugin only adopts, downloads and verifies it. No Qwen4 generation, Strata install or benchmark reproduction was exercised here, and the upstream benchmarking hardware (8 GB VRAM + 32 GB RAM + NVMe + Strata 0.1.74) is not a claim about this repository's test machine or about 15 GB-RAM machines.
 
 **Compaction caveat on DSH Desktop 0.3.0-rc.3**
 
@@ -72,19 +76,19 @@ The plugin is a DSH **bundle**: the Host half registers the LLM adapter and the 
 
 ## Installation
 
-> **1.2.0 is distributed through GitHub Releases, not npm.** The release workflow packs the plugin and attaches it to a GitHub Release and needs no npm token. The package is not currently installable by its name from the npm registry.
+> **1.2.1 is distributed through GitHub Releases, not npm.** The release workflow packs the plugin and attaches it to a GitHub Release and needs no npm token. The package is not currently installable by its name from the npm registry.
 
 The install entry point is DSH's own **Plugins** page (DSH 0.3.0-rc.3: sidebar → **Plugins** → **Add plugin**; Chinese UI: 侧边栏「插件」→「添加插件」). The dialog reads the package spec you type and installs it with pnpm, so the plugin becomes a profile dependency of DSH rather than a folder copied by hand.
 
 ### Option A — GitHub Release archive (recommended)
 
 1. Open the [Releases](https://github.com/LCCYDWSTW/dsh-local-models/releases) page and download the release assets:
-   - `dsh-local-models-1.2.0.tgz` — the package produced by `npm pack` (built Host and browser files included);
+   - `dsh-local-models-1.2.1.tgz` — the package produced by `npm pack` (built Host and browser files included);
    - `SHA256SUMS.txt` — the SHA-256 of the archive.
-   Optionally verify it: `sha256sum -c SHA256SUMS.txt` on Linux/macOS, or `Get-FileHash .\dsh-local-models-1.2.0.tgz -Algorithm SHA256` in PowerShell.
+   Optionally verify it: `sha256sum -c SHA256SUMS.txt` on Linux/macOS, or `Get-FileHash .\dsh-local-models-1.2.1.tgz -Algorithm SHA256` in PowerShell.
    Use the release `.tgz` for installation. The automatically generated "Source code" archives are repository snapshots rather than the artifact CI built and verified for this release.
 2. In DSH, open **Plugins** in the sidebar and choose **Add plugin**.
-3. In the package/address field enter the **absolute path** to the downloaded file, for example `C:\Users\you\Downloads\dsh-local-models-1.2.0.tgz` or `/home/you/Downloads/dsh-local-models-1.2.0.tgz`. Choose **Install**.
+3. In the package/address field enter the **absolute path** to the downloaded file, for example `C:\Users\you\Downloads\dsh-local-models-1.2.1.tgz` or `/home/you/Downloads/dsh-local-models-1.2.1.tgz`. Choose **Install**.
 4. DSH inspects the package, installs it (with its single runtime dependency, `fflate`), and offers **Enable now** (立即启用). Enable the bundle. Restart DSH only if the dialog asks you to.
 5. Open **Settings → Local models** (设置 → 本地模型) to confirm the page is there.
 
@@ -106,7 +110,7 @@ Then use **Plugins → Add plugin** and enter the absolute path of that director
 The 0.3.0-rc.3 CLI forwards everything after the profile name to pnpm:
 
 ```powershell
-dsh plugin --profile web add "C:\Users\you\Downloads\dsh-local-models-1.2.0.tgz"
+dsh plugin --profile web add "C:\Users\you\Downloads\dsh-local-models-1.2.1.tgz"
 # or a built checkout directory:
 dsh plugin --profile web add "C:\dev\dsh-local-models"
 ```
@@ -117,11 +121,11 @@ Use the profile you actually boot (a bare `dsh web` boots `web`). For DSH Deskto
 
 - In DSH 0.3.0-rc.3 (Desktop), the plugin is installed and enabled from an **absolute local directory** in the desktop profile, recorded as a `link:` dependency.
 - The 0.3.0-rc.3 plugin manager's Add plugin dialog accepts a package name, a Git address, a tarball, and an absolute local path; its spec parser (which accepts local `.tgz` paths, tarball URLs and Git URLs) was read while writing this guide.
-- **Installing directly from a Git URL was not exercised for 1.2.0.** Registry installation is unavailable because the package is not on npm. For the best-tested route, use Option A's local `.tgz` path or Option B's local directory.
+- **Installing directly from a Git URL was not exercised for 1.2.1.** Registry installation is unavailable because the package is not on npm. For the best-tested route, use Option A's local `.tgz` path or Option B's local directory.
 
 ### Verify and update
 
-- The **Plugins** page should list `dsh-local-models` version 1.2.0, enabled, with the `local-models` row active.
+- The **Plugins** page should list `dsh-local-models` version 1.2.1, enabled, with the `local-models` row active.
 - To update, remove the plugin on the Plugins page and install the new release `.tgz` (or re-add the rebuilt directory). Your models, downloads and runtime live outside the package and survive a reinstall.
 - To uninstall, remove the plugin on the Plugins page. The data directory is **not** deleted automatically — see [Data directory](#data-directory) if you also want to remove weights and runtime.
 
@@ -130,7 +134,7 @@ Use the profile you actually boot (a bare `dsh web` boots `web`). For DSH Deskto
 1. Open **Settings** and choose **Local models**. The page shows the detected hardware, the engine status and the data directory.
 2. **Get an inference engine.** If no `llama-server` is found, the banner offers **Install runtime**. It downloads the pinned llama.cpp **b13146** asset for your platform from GitHub Releases, verifies its byte length and SHA-256, extracts it safely under `<dataDir>/runtime/llama-b13146/` and picks it up automatically — no administrator rights and no DSH restart. If your network cannot reach GitHub Releases, install llama.cpp yourself (build b12823 drove the verified load/chat run; b13146 was installed and checked with `--version`), then set `runtime.executable` or `DSH_LLAMA_SERVER` and press **Detect again**.
 3. **Pick a model.** In **Model library** choose **Curated** (offline, pinned), **Hugging Face**, or **ModelScope**. Optionally filter by publisher in the compact dropdown (shown when the current results have more than one publisher), open a result, read its license, pick a quantization (the recommended one is marked), then **Download**. Vision-capable repos and models carry a small **Vision** (视觉) badge; a vision quantization row says it includes the paired vision projector and shows the combined size.
-4. **Wait for the download.** The task moves to the **Installed** tab. One download runs at a time; you can pause, resume, cancel, retry or dismiss tasks. Progress is persisted; after a DSH restart, interrupted tasks come back paused and can be resumed. A download only completes after the expected size, the SHA-256 (when known) and the `GGUF` file header have been verified for every file — the main model and, for a vision variant, its auto-paired `mmproj`.
+4. **Wait for the download.** The task moves to the **Installed** tab. Model downloads run one at a time; an attached asset bundle has its own lane (see [Attached asset bundles](#attached-asset-bundles)). You can pause, resume, cancel, retry or dismiss tasks. Progress is persisted; after a DSH restart, interrupted tasks come back paused and can be resumed. A model download only completes after the expected size, the SHA-256 (when known) and the `GGUF` file header have been verified for every file — the main model and, for a vision variant, its auto-paired `mmproj`. An attached bundle task is verified by exact size + pinned SHA-256 only and is not installed as a model.
 5. **Load the model.** Press **Start** on the Installed card to preload it, or just select it in the composer — the first request loads it on demand. **Stop** unloads it and frees its VRAM. By default only one local model is kept loaded (`maxLoadedModels`).
 6. **Chat with it.** Pick the model in the composer's model selector or through the `/model` popup. It appears under the provider group named by `providerName` (default `本地模型`; set it to e.g. `Local models` in the config for an English group label).
 7. **Choose a mode.** Each model is set to **Light** (轻聊) or **Standard** (标准) on its Installed card. Light sends a short persona plus plain user/assistant text and no tools. Standard sends DSH's full instructions, the active tool schemas, and maps tool calls/results. Light is the default and the safer choice for small models.
@@ -138,6 +142,30 @@ Use the profile you actually boot (a bare `dsh web` boots `web`). For DSH Deskto
 9. **Vision (image input).** Select a vision model in the composer (it advertises `['text', 'image']` in the selector) and attach an image as usual. The plugin reads the attachment through DSH's attachment service, prepares a request image (longest side ≤ 1280 px, ≤ 1280×1280 pixels, 4 MiB hard limit / 3 MiB target), and sends it to the loopback llama-server as an `image_url` data URL. The image never leaves the machine. Text-only models do not get this capability and show images as placeholder text. Models need a paired, compatible `mmproj`; without one the vision request fails with a clear load/unsupported-content error rather than guessing.
 
 > **Tip:** model downloads can be large (several GB) and a download cannot complete without enough free disk space. The `models/` directory, the partial files and the installed runtime share the data directory shown on the page; `dataDir` can be moved to another drive in the config.
+
+## Attached asset bundles
+
+An **attached asset bundle** is a preset set of upstream files that the plugin downloads and verifies beside the model store, without installing it as a local model. The current preset is the **Qwen4-35B-A3B Strata 8GB kit** (`qwen4-strata-8gb`), the raw input set for the community wiseaser 8 GB VRAM route. It is a **download kit**, not a model runtime or a Strata installer.
+
+**What is downloaded.** Six pinned files, **35,580,272,742 bytes** in total (≈33.14 GiB / 35.58 GB), all relative to `<dataDir>/qwen4-8gb-strata/`:
+
+| Path under `qwen4-8gb-strata/` | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `engine/strata-engine-0.1.84-windows-x86_64-cuda-cuda13.tar.gz` | 532,961,619 | `17ad9e29bb3670d3708f717fd2371aa0da441836ab61e0a35051c57bda917740` |
+| `engine/Strata-0.2.34-windows-x64-setup.exe` | 104,681,235 | `fed079fb50131d6e96654a50648bc5dc18c7d3dd854b5df823032df44901466b` |
+| `models/MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf` | 2,006,805,984 | `09ee7bbed8eb6e8108c4d5eadbfb34f24e899a74ebae65a6675e7b0d660d7cf6` |
+| `models/mmproj-F16.gguf` | 899,283,200 | `3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6` |
+| `models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf` | 11,520,258,240 | `419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4` |
+| `models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` | 20,516,282,464 | `9ac1d6d207656af457571f7acd06896f0af1a71c40cd14ea1c99d2c1d2bd1832` |
+
+Sources: `hf-mirror.com` for the MTP head, `mmproj` and shard 2 (`unsloth/Qwen4-35B-A3B-GGUF`), ModelScope for shard 1 (same repository), and the GitHub `Niko1221/Strata` release `v0.2.34` for the engine archive and installer. The preset URLs are fixed, so `HF_ENDPOINT` / `MODELSCOPE_ENDPOINT` do not rewrite them. The task's source label in the list is `Hugging Face`, its quant is `UD-IQ4_XS` and its vendor is `Strata 8GB`. The plugin does not extract the engine archive; a separately extracted `engine/strata-engine-0.1.84-cuda13/` folder is not one of the six pinned files.
+
+- **How it appears.** At startup, if `<dataDir>/qwen4-8gb-strata/` already exists (for example from an earlier manual/external fetch) and the preset id is not yet in `<dataDir>/downloads/bundles.json` (`{ version: 1, adopted: [...] }`), the plugin registers a normal queued task `bundle-qwen4-strata-8gb` and persists a `bundle` plan in `downloads.json`. Existing files at the target paths count as partial or complete: complete files are skipped, partial files resume with HTTP Range, then all six are checked against the pinned size and SHA-256. A fresh install with no such folder gets no extra task, and the task list has no separate Add-bundle button. The marker prevents re-adoption after cancel or dismiss.
+- **In the task list.** The row shows `Qwen4-35B-A3B · Strata 8GB 套件`, meta `Hugging Face · UD-IQ4_XS · Strata 8GB`, progress, speed/ETA and `文件 x/6`, with the normal pause/resume/cancel/retry/dismiss actions. On completion it shows `已完成` and offers `移除记录`; the downloaded files are kept.
+- **Scheduling.** Normal model downloads still run one at a time. The bundle has its own lane, so one bundle transfer can run alongside one model transfer (at most two concurrent transfers). Pausing keeps the bytes already in the bundle folder and resume continues with HTTP Range; after a DSH restart an interrupted bundle task comes back paused. `waitForIdle` covers both lanes.
+- **Cancel and dismiss.** Cancel removes only unfinished bundle files and leaves completed files (and any separately extracted engine) in place. Dismiss (only after completion or error) keeps every downloaded file. To reclaim disk space, delete `<dataDir>/qwen4-8gb-strata/` yourself.
+- **Not a model.** Bundle files stream directly into the bundle folder, are not moved into `models/`, and never enter `models.json`, the `local-models` provider or the model selector; no `onModelsChanged` event fires. Verification requires the exact size + SHA-256 but not the `GGUF` magic, since the kit contains a `.tar.gz` and a `.exe`.
+- **What it is not.** The plugin does not extract the engine, run the installer, convert or prepare the GGUF trunk/pack, or start Strata, and it does not run Qwen4 through `llama-server`. Strata itself must still prepare and use the files. The community benchmark used **8 GB VRAM + 32 GB RAM + NVMe + Strata 0.1.74**; these pinned inputs include the newer engine 0.1.84 and installer 0.2.34. This repository/plugin does not claim that the kit runs on 15 GB-RAM machines, nor that the plugin runs Qwen4 at all. The engine archive and installer are third-party upstream binaries; this project does not execute or endorse them.
 
 ## Choosing a quantization
 
@@ -156,8 +184,8 @@ A quantization trades model quality for memory and disk use. The page marks one 
 Other rules the plugin applies:
 
 - **Multi-part models** (`…-00001-of-0000N.gguf` and friends) are grouped into one variant; **all shards are downloaded** and count toward the displayed size. The preset points at the first shard.
-- **Vision projectors (`mmproj`)** are paired automatically with a quantization: one projector per variant, preferring the same quant as the main model, otherwise the order `Q8_0` → `F16` → `BF16` → other known quants. The chosen projector is listed in the variant note and counted in its size; the catalog only auto-selects one (there is no manual projector picker in the UI). MTP heads, `dflash` files and other non-projector auxiliary files are still skipped.
-- A **quantity of memory** rule of thumb: `file size + KV cache + compute buffers + working overhead`, not just the file size. KV cache grows with the configured `contextWindow` and the model's layers/heads; 1.2.0 downloads use the configured `contextWindow` default of 8192. If loading fails or the machine starts swapping, choose a smaller model/quantization or lower `contextWindow` before downloading. The Model library also shows an automatic lower-bound hint — see [Minimum memory estimate](#minimum-memory-estimate).
+- **Vision projectors (`mmproj`)** are paired automatically with a quantization: one projector per variant, preferring the same quant as the main model, otherwise the order `Q8_0` → `F16` → `BF16` → other known quants. The chosen projector is listed in the variant note and counted in its size; the catalog only auto-selects one (there is no manual projector picker in the UI). For catalog/repository model downloads, MTP heads, `dflash` files and other non-projector auxiliary files are still skipped; the attached Qwen4 Strata bundle is a separate preset that includes one pinned MTP head explicitly.
+- A **quantity of memory** rule of thumb: `file size + KV cache + compute buffers + working overhead`, not just the file size. KV cache grows with the configured `contextWindow` and the model's layers/heads; downloads use the configured `contextWindow` default of 8192. If loading fails or the machine starts swapping, choose a smaller model/quantization or lower `contextWindow` before downloading. The Model library also shows an automatic lower-bound hint — see [Minimum memory estimate](#minimum-memory-estimate).
 - On the verified 8 GB RTX 4060 laptop, Qwen3-1.7B Q4_K_M was the end-to-end test model. Do not assume an 8 B model at Q4 fits in 8 GB VRAM: its file alone is ~5 GB before KV cache and overhead.
 
 ### Minimum memory estimate
@@ -207,12 +235,13 @@ When a repository is opened, its files are grouped into quantization variants. F
 
 Vision repositories are recognized from the upstream task/pipeline metadata and GGUF evidence; their models carry a **Vision** badge and `inputModalities: ['text', 'image']`. For each quantization the plugin auto-pairs exactly one `mmproj` projector (same-quant projector first, then `Q8_0`, `F16`, `BF16`, other known quants), adds it to the variant files with `role: 'mmproj'`, and counts it in the variant and model size. Only a variant with such a paired projector advertises image input; a bare `mmproj` is never a loadable model on its own.
 
-**Gated or private repositories are not downloadable in 1.2.0.** If a repository requires accepting a license or signing in, the page links to the model page instead. Accept the terms and download the file yourself, then use **Add model → Import a local file**.
+**Gated or private repositories are not downloadable in 1.2.1.** If a repository requires accepting a license or signing in, the page links to the model page instead. Accept the terms and download the file yourself, then use **Add model → Import a local file**.
 
 ### Licenses
 
 - The **plugin code** is MIT — see [LICENSE](LICENSE).
 - **Model weights** are not distributed in this repository or package. Each model is governed by its own license and acceptable-use terms (the curated list includes Apache-2.0, MIT, the Llama 3.1 Community License and the Gemma Terms of Use). Downloading a model does not grant rights beyond its license; read the license link shown before downloading.
+- **Attached bundle files** are not distributed in this repository or package either. The Qwen4 Strata 8GB kit downloads raw upstream files (the Unsloth Qwen4 inputs from the listed hf-mirror/ModelScope URLs, plus the Strata engine archive/installer from the GitHub release). Each file keeps its own upstream license and terms; the plugin's download and SHA-256 verification grants no rights and is not an endorsement.
 - **llama.cpp** is MIT-licensed and is downloaded on demand from the official `ggml-org/llama.cpp` GitHub Releases; no binary is bundled. See [NOTICE](NOTICE) for third-party notices.
 - **fflate** (zip/tar.gz parsing) is MIT-licensed and is the plugin's only runtime dependency.
 - Model and service names are used only to identify them and remain the property of their owners.
@@ -221,8 +250,9 @@ Vision repositories are recognized from the upstream task/pipeline metadata and 
 
 - Curated downloads are pinned to an exact commit, every file's byte size and SHA-256.
 - Live repository downloads use the source's per-file SHA-256 when provided; the size and GGUF magic are always checked. For a vision variant, both the main model and its paired `mmproj` pass the same checks and resume independently.
+- Attached bundle files are checked against the preset's pinned byte size and SHA-256; `GGUF` magic is deliberately not required because the kit also contains a `.tar.gz` engine and a `.exe` installer. The plugin verifies these files but never executes or installs them.
 - The runtime installer verifies the archive's byte size and SHA-256 against the pinned manifest before it extracts anything, restricts redirects to GitHub-owned hosts, and rejects absolute paths, `..`, drive letters and escaping symlinks/hardlinks in archives.
-- Downloads go to `partial/<taskId>/<n>.part` first; a model only appears in the registry after all files pass verification and are moved into `models/<modelId>/`.
+- Model downloads go to `partial/<taskId>/<n>.part` first; a model only appears in the registry after all files pass verification and are moved into `models/<modelId>/`. Bundle files instead stream directly to their target paths under `<dataDir>/qwen4-8gb-strata/`; they are verified in place and never moved into `models/` or added to `models.json`.
 
 ## How to tell official, third-party and community uploads
 
@@ -285,7 +315,7 @@ The plugin's defaults are shipped in [`cordis.patch.yml`](cordis.patch.yml) as t
 | `runtime.startupTimeoutSeconds` | `120` | Seconds to wait for the router to become healthy and for a model load to finish (10–600). |
 | `runtime.memoryMarginMiB` | `512` | VRAM the router should keep free per device (`--models-memory-margin`; 0–65536). |
 
-`contextWindow`, `maxTokens` and `defaultMode` are applied when a model is downloaded or imported. Existing entries keep the values recorded in `models.json`; changing the config later only affects newly installed models. In 1.2.0 the settings page exposes per-model **mode**; per-model context/max-token editing is done by installing with the desired config values.
+`contextWindow`, `maxTokens` and `defaultMode` are applied when a model is downloaded or imported. Existing entries keep the values recorded in `models.json`; changing the config later only affects newly installed models. In 1.2.1 the settings page exposes per-model **mode**; per-model context/max-token editing is done by installing with the desired config values.
 
 ### Runtime detection order
 
@@ -318,13 +348,13 @@ There is no dedicated environment variable for the plugin's data or runtime path
 - **Local inference by default.** A request for a local model goes from the DSH Host to a `llama-server` process on `127.0.0.1`, started by the plugin with a fresh random API key for each router run. The plugin opens no other listening socket. The port is chosen dynamically and the key is never exposed to the browser or written to logs.
 - **Images stay local too.** For a vision model, image attachments are read through DSH's local attachment service, prepared as a request image and sent only to the loopback `llama-server` as an `image_url` data URL. The plugin does not upload or forward image data, and never logs image bytes or prompts.
 - **No telemetry, no cloud forwarding.** The plugin does not send prompts, conversations or model files to Hugging Face, ModelScope, DeepSeek or anyone else. Search terms and repository IDs go only to the catalog source you selected (Curated searches stay local). DSH features outside this plugin are governed by DSH's own settings.
-- **Explicit downloads.** Model weights, vision projectors (`mmproj`) and the llama.cpp runtime are fetched only after you click the corresponding action. No weights, projectors or llama.cpp binaries are in this repository or package.
-- **Checksums and safe archives.** Curated files are checked against pinned size and SHA-256; the runtime archive is checked against the manifest before extraction; archive entries with absolute paths, `..`, drive letters or escaping links are rejected. Redirects are followed manually with an allow-list and per-origin Authorization.
-- **No repository code is run.** Only `.gguf` data files are downloaded from model repositories. Model-card scripts, READMEs, executables and other repository files are never executed.
+- **Explicit downloads.** Model weights, vision projectors (`mmproj`), the llama.cpp runtime and attached bundle files are never in this repository or package. Model and runtime downloads happen only after you click the corresponding action. The Qwen4 Strata bundle is auto-adopted only when its `<dataDir>/qwen4-8gb-strata/` folder already exists; a fresh install with no such folder downloads nothing.
+- **Checksums and safe archives.** Curated files are checked against pinned size and SHA-256; attached bundle files are checked against their pinned size and SHA-256; the runtime archive is checked against the manifest before extraction; archive entries with absolute paths, `..`, drive letters or escaping links are rejected. Redirects are followed manually with an allow-list and per-origin Authorization.
+- **No repository code is run.** Only `.gguf` data files are downloaded from model repositories. The attached Qwen4 Strata bundle additionally downloads a pinned Windows engine archive and installer from the GitHub `Niko1221/Strata` release into the bundle folder; the plugin only stores and verifies them and never extracts, executes, installs or loads them. Model-card scripts, READMEs, executables and other repository files are never executed.
 - **Scoped settings API.** The management API is registered on DSH's own authenticated, same-origin Web route at `/dsh-local-models/api`; the plugin adds no unauthenticated listener.
 - **Local imports stay yours.** Imported files are referenced by absolute path and are never copied. “Delete” on a local import only removes the registry entry; only files under `models/<id>/` managed by the plugin are deleted.
 - **Tokens stay first-party.** `HF_TOKEN` / `MODELSCOPE_API_TOKEN` are only attached to requests to the matching configured origin; redirect handlers drop them when the host changes.
-- **Model files are untrusted input.** A malicious GGUF — main model or `mmproj` projector — could exploit a parser bug in llama.cpp. Both files are passed to llama-server; prefer curated sources, keep the pinned runtime updated, and load only models from publishers you trust.
+- **Model files are untrusted input.** A malicious GGUF — main model or `mmproj` projector — could exploit a parser bug in llama.cpp. Both files are passed to llama-server; prefer curated sources, keep the pinned runtime updated, and load only models from publishers you trust. Bundle GGUF files are only downloaded and verified, not loaded by this plugin; the bundle's engine archive and installer are unexecuted third-party binaries whose SHA-256 pins only match the upstream bytes.
 
 To report a vulnerability, read [SECURITY.md](SECURITY.md) and use GitHub Security Advisories — please do not open a public issue for a vulnerability that could expose other users.
 
@@ -373,18 +403,19 @@ config:
 
 - **DSH 0.3.0-rc.3 only.** The plugin relies on that release's `llm`, `webServer`, `configEditor` and client-slot APIs; other DSH versions are untested.
 - **Compaction on existing conversations.** The automatic policy bridge is skipped on the default DSH Desktop composition (preset-embedded `compaction-basic`); switching an existing large conversation to a small-context local model may fail with `MODEL_SWITCH_COMPACTION_FAILED`. Start a new conversation with the local model, or add manual policies as described in [Compaction compatibility](#compaction-compatibility).
-- **Platform coverage.** Only Windows 11 x64 + NVIDIA RTX 4060 8 GB has been run end-to-end. macOS/Linux runtime installers are unit-tested and a real macOS archive extraction was validated, but no real macOS/Linux end-to-end session exists. One-click runtime install covers only Windows x64, Linux x64 and macOS arm64/x64; other targets need `runtime.executable`. Only the pinned Vulkan/CPU (and macOS Metal-enabled) builds are provided; no CUDA asset is bundled.
+- **Platform coverage.** Only Windows 11 x64 + NVIDIA RTX 4060 8 GB has been run end-to-end. macOS/Linux runtime installers are unit-tested and a real macOS archive extraction was validated, but no real macOS/Linux end-to-end session exists. One-click runtime install covers only Windows x64, Linux x64 and macOS arm64/x64; other targets need `runtime.executable`. Only the pinned Vulkan/CPU (and macOS Metal-enabled) builds are provided; no CUDA asset is bundled by the runtime installer. The optional attached Strata kit contains a Windows CUDA 13 engine/installer, but the plugin does not install or run it.
 - **Vision scope.** Image input works only for GGUF vision models that llama.cpp supports and that are paired with a compatible `mmproj`; the plugin does not validate architecture compatibility up front, so a missing or mismatched projector makes loading fail (with a diagnostic). Video/audio input, image editing/generation, training and fine-tuning, and third-party runtimes are not supported. Only one projector is auto-selected per variant — there is no manual projector picker. A `mmproj` file cannot be loaded on its own as a language model.
 - **Vision memory and context.** A vision request must fit the image tokens into the context window alongside the conversation, and VRAM/RAM grows with the main model + projector + context. The verified SmolVLM-256M pair used about 393 MiB VRAM, but that is not a general bound.
 - **Vision verification is partial.** Real image inference was verified only with `SmolVLM-256M-Instruct-Q8_0.gguf` + `mmproj-SmolVLM-256M-Instruct-Q8_0.gguf` on build b12823. `Qwen2.5-VL-3B-Instruct` is pinned on both hubs in the same format but was not image-tested on real hardware this round. Vision-model tool calling / standard-mode behaviour depends on the model template and llama.cpp.
 - **Source labels are rule-based, not certification.** The Official / Third-party badge and the original-vendor chip come from a fixed in-plugin registry of vendors and official account handles, plus name/repo-id patterns. New or unknown original vendors are not identified (`modelVendor` unset, publisher `community`), and an official badge only says "this owner is on our list for that brand" — it is not a quality, safety or licensing review. `community` does not mean malicious or low quality. The legacy `vendor` field is still accepted on the wire for compatibility (curated: brand hint; online: uploader); it is not a reliable provenance field.
 - **The minimum memory chip is only a lower bound.** `sizeBytes + max(sizeBytes × 0.15, 768 MiB)` uses the file size (including a paired `mmproj`) and compares it with reported VRAM, or total RAM when no VRAM is known. It ignores the configured context window, KV-cache size, image tokens, backend/GPU offload, drivers and other running processes, so actual usage can be higher and a "fits" estimate is not a guarantee. It never prevents a download or start.
-- **Public repositories only.** Gated or private models cannot be downloaded in 1.2.0; download them yourself and import the file.
+- **Public repositories only.** Gated or private models cannot be downloaded in 1.2.1; download them yourself and import the file.
 - **No per-model context editor.** `contextWindow` / `maxTokens` are fixed at install or import time from the config (imports clamp to the native GGUF context when one is found). Only the conversation mode can be changed per model in the UI.
 - **No model-side thinking.** The generated preset sets `reasoning-budget = 0` for every router model, so reasoning models do not get a thinking budget; reasoning chunks are still parsed if a build emits them.
 - **Tool calling is model-dependent.** Standard mode sends DSH tools, but small models may ignore or misuse them; Light mode never sends tools.
-- **Downloader limits.** One download at a time; resume depends on the source honouring HTTP Range; large models need free disk in `dataDir`; HF direct connectivity was unstable on the tested network while ModelScope worked (curated downloads fall back automatically). Direct-link downloads are single-file and cannot pair an `mmproj`; use a repository download or local import for vision models.
-- **No auto-update / npm release.** 1.2.0 is distributed as a GitHub Release archive and installed locally; update by reinstalling. A pixel-level visual review of the settings page was not performed for this release (logic/copy tests cover it).
+- **Downloader limits.** Model downloads run one at a time; one attached bundle may run alongside one model download, so at most two transfers run concurrently. Resume depends on the source honouring HTTP Range; large models need free disk in `dataDir`; HF direct connectivity was unstable on the tested network while ModelScope worked (curated downloads fall back automatically; bundle preset URLs are fixed). Direct-link downloads are single-file and cannot pair an `mmproj`; use a repository download or local import for vision models.
+- **Attached bundle limits.** The Qwen4 Strata 8GB preset is the only bundle; it is adopted only when its folder already exists at startup, there is no separate Add-bundle button, and it never becomes a model. The plugin does not extract/install/run Strata or run Qwen4; the 8 GB VRAM / 32 GB RAM / NVMe / Strata 0.1.74 benchmark is upstream's, not a claim for 15 GB-RAM machines. Engine/installer files are unexecuted third-party binaries. See [Attached asset bundles](#attached-asset-bundles).
+- **No auto-update / npm release.** 1.2.1 is distributed as a GitHub Release archive and installed locally; update by reinstalling. A pixel-level visual review of the settings page was not performed for this release (logic/copy tests cover it).
 - **Runtime pin.** The managed runtime is fixed to llama.cpp b13146; compatibility with future router API changes is not guaranteed. Use `runtime.executable` for a custom build.
 
 ## Data directory
@@ -396,7 +427,11 @@ Unless `dataDir` is set, the plugin stores everything under `$DSH_HOME/local-mod
 ├─ models.json                  # installed-model registry (source, license, file paths, context, mode, …)
 ├─ models/<modelId>/<files>     # managed downloads; one directory per model
 ├─ downloads/downloads.json     # persisted download queue and task state
-├─ partial/<taskId>/<n>.part    # resumable partial files; removed after success/cancel
+├─ downloads/bundles.json       # one-time bundle adoption marker { version: 1, adopted: [...] }
+├─ partial/<taskId>/<n>.part    # resumable partial files for model tasks; removed after success/cancel
+├─ qwen4-8gb-strata/            # optional attached bundle (download-only; never a model)
+│  ├─ engine/…                  # Strata Windows CUDA 13 engine archive + installer (not extracted)
+│  └─ models/…                  # UD-IQ4_XS shards, MTP Q8_0 head and mmproj-F16
 ├─ runtime/llama-b13146/        # installed pinned llama.cpp runtime + .dsh-runtime.json marker
 ├─ runtime/models.ini           # generated llama-server preset (rebuilt on changes / removed on dispose)
 ├─ logs/plugin.log              # plugin boot and lifecycle diagnostics
@@ -407,6 +442,7 @@ Unless `dataDir` is set, the plugin stores everything under `$DSH_HOME/local-mod
 - Managed downloads are placed in `models/<modelId>/`; the model's primary file, any shards and any paired `mmproj` are recorded in `models.json` (with `role` and `inputModalities`). A vision model's `sizeBytes` is the total of all its files.
 - A model imported from a local path lives wherever you put it. Only its absolute path is recorded; no bytes are copied and **Delete** never removes the original file.
 - `downloads/downloads.json` is inside `downloads/`, not at the root of the data directory. A restart parks in-flight tasks as **paused**; pressing **Resume** continues with HTTP Range from the partial file.
+- Attached bundle files live under `<dataDir>/qwen4-8gb-strata/`, outside `models/`, and are not recorded in `models.json`. The task is adopted once at startup only when that folder exists; the marker is `downloads/bundles.json`. Completion, cancel and dismiss keep downloaded files (cancel removes only unfinished files). Delete the folder yourself to reclaim the space; the plugin never extracts the engine archive or runs the installer.
 - Removing a plugin from DSH does not delete the data directory. To remove everything, uninstall the plugin and then delete the data directory manually (this deletes all downloaded models and the runtime).
 
 The Host's internal layout, flows and APIs are described in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -435,7 +471,7 @@ No. It is an independent community plugin; see [Non-affiliation and license](#no
 No API key is needed for local models. You need a connection to download a model and (if none is present) the llama.cpp runtime; after that, chat runs locally. Catalog search needs a connection only for the Hugging Face / ModelScope sources.
 
 **Does it work with Ollama, LM Studio or node-llama-cpp?**
-No. 1.2.0 drives `llama-server` from llama.cpp only (managed, or one you point it at), and uses its router API. In-process inference and other runtimes are not supported.
+No. 1.2.1 drives `llama-server` from llama.cpp only (managed, or one you point it at), and uses its router API. In-process inference and other runtimes are not supported. The attached Strata kit is only downloaded, not run through this plugin.
 
 **Which llama-server builds work?**
 Any build that supports `--models-preset` and the `/models/load` + `/models/unload` router endpoints. Build b12823 was used for a real load/chat run; build b13146 was installed and verified with `--version`. An older build without the router API is detected but cannot be used for starting models.
@@ -444,7 +480,7 @@ Any build that supports `--models-preset` and the `/models/load` + `/models/unlo
 DSH's `compaction-basic` keeps a 65,536-token headroom by default, which does not fit a small-context local model. The plugin can only write valid per-model `compaction-basic` policies when the profile has a top-level, active `compaction-basic` row that DSH's config editor can address; DSH Desktop 0.3.0-rc.3 embeds compaction inside agent presets, so that bridge is safely skipped there. **Start a new conversation with the local model** (or add manual `modelPolicies` as shown in [Compaction compatibility](#compaction-compatibility)).
 
 **Where are my model files? What happens if I uninstall the plugin?**
-Everything is under `$DSH_HOME/local-models` (or `dataDir`); imports stay where you put them. Uninstalling the plugin does not delete this directory.
+Everything is under `$DSH_HOME/local-models` (or `dataDir`); imports stay where you put them, and the optional attached bundle is under `<dataDir>/qwen4-8gb-strata/`. Uninstalling the plugin does not delete this directory.
 
 **Hugging Face search or downloads fail. What can I do?**
 Direct access to huggingface.co was unstable on the network this release was tested on, while ModelScope worked. Choose **ModelScope** as the source, or set `HF_ENDPOINT` to a compatible mirror and restart DSH. Curated downloads automatically try the other pinned source when the preferred one fails; set `DSH_LOCAL_MODELS_PREFER_SOURCE=modelscope` to prefer ModelScope first.
@@ -453,7 +489,10 @@ Direct access to huggingface.co was unstable on the network this release was tes
 Yes, for GGUF vision models that llama.cpp supports and that are paired with a compatible `mmproj` projector — for example the curated `SmolVLM-256M-Instruct` or `Qwen2.5-VL-3B-Instruct` (real-image verification so far covers SmolVLM only). Use a repository download (the projector is auto-paired), or **Add model → Import a local file** with both the main model path and the vision-projector path; a direct-link download is single-file and cannot attach a projector. The model then declares `inputModalities: ['text', 'image']` and accepts image attachments in DSH. Video/audio input, image generation or editing, and training are not supported. A missing or mismatched projector fails to load with a diagnostic.
 
 **Do I need to re-download my models after upgrading?**
-No. Existing models and their metadata stay valid. A model without a paired `mmproj` simply remains text-only (`inputModalities` defaults to `['text']`). To gain image input, download a vision variant from the catalog or import a local model together with its projector.
+No. Existing models and their metadata stay valid. A model without a paired `mmproj` simply remains text-only (`inputModalities` defaults to `['text']`). To gain image input, download a vision variant from the catalog or import a local model together with its projector. Upgrading to 1.2.1 does not add a model or change existing ones; an existing `qwen4-8gb-strata/` folder is adopted once as a separate download task.
+
+**What is the `Qwen4-35B-A3B · Strata 8GB 套件` task? Does it install a model or run Qwen4?**
+It is an attached asset-bundle download task, not a model. If `<dataDir>/qwen4-8gb-strata/` already exists at startup, the plugin adopts it once and downloads/verifies the six pinned files of the community wiseaser 8 GB route into that folder (35,580,272,742 bytes). It does not enter `models.json` or the model selector, and the plugin does not extract the Strata engine, run the installer, convert the GGUF trunk/pack or load Qwen4 through `llama-server`. The benchmark used 8 GB VRAM + 32 GB RAM + NVMe + Strata 0.1.74; this plugin does not claim the kit runs on 15 GB-RAM machines. See [Attached asset bundles](#attached-asset-bundles).
 
 **Why are there so many publishers for the same model? Which ones are official?**
 Model vendors often publish only full-precision weights, while the GGUF files people actually run are converted by third-party teams, conversion organizations, labs and individuals. The library therefore distinguishes the **publisher** (the repository owner) from the **original model vendor** and only marks a result **Official** when the owner is the vendor's recognized official account; everything else is **Third-party**. For `Qwen4-35B-A3B` results from `unsloth`, `ggml-org` or individual accounts, the vendor is Qwen but the badge is Third-party — only `Qwen/...` is official. Among the curated entries only `Qwen/Qwen3-8B-GGUF` and `Qwen/Qwen2.5-0.5B-Instruct-GGUF` are Official. The badge is rule-based and not a quality or security certification; see [How to tell official, third-party and community uploads](#how-to-tell-official-third-party-and-community-uploads).
@@ -462,13 +501,13 @@ Model vendors often publish only full-precision weights, while the GGUF files pe
 It is a lower-bound estimate from the file size: `size + max(size × 15%, 768 MiB)` for the weights plus cache/compute headroom. It is compared with your VRAM when the probe reports dedicated VRAM, otherwise with total system RAM. Result cards only warn when the estimate exceeds your machine; details and every quantization row show the chip. It is not a measurement: context window, KV cache, image tokens, GPU layers and drivers can raise real usage, so a green-ish estimate is not a guarantee. The hint never disables or changes any download or run action.
 
 **Why is a gated model not downloadable?**
-1.2.0 only downloads public repositories. Accept the license and download the file on the model page, then import the `.gguf` with **Add model → Import a local file**.
+1.2.1 only downloads public repositories. Accept the license and download the file on the model page, then import the `.gguf` with **Add model → Import a local file**.
 
 **Can I change the context window of an installed model?**
-The context window is stored when the model is installed (downloads use `config.contextWindow`, default 8192; imports are clamped to the GGUF header's native context when it is found). Change the config before downloading, or edit the recorded value in `models.json` while DSH is stopped. The UI exposes per-model **mode**; a per-model context editor is not part of 1.2.0.
+The context window is stored when the model is installed (downloads use `config.contextWindow`, default 8192; imports are clamped to the GGUF header's native context when it is found). Change the config before downloading, or edit the recorded value in `models.json` while DSH is stopped. The UI exposes per-model **mode**; a per-model context editor is not part of 1.2.1.
 
 **Why can't I select a model I just downloaded?**
-Installed models are announced through DSH's `llm/models-updated` event so the selector refreshes automatically. If the selector looks stale, reopen it or restart DSH. Make sure the bundle is enabled on the Plugins page and the `local-models` row is running.
+Installed models are announced through DSH's `llm/models-updated` event so the selector refreshes automatically. If the selector looks stale, reopen it or restart DSH. Make sure the bundle is enabled on the Plugins page and the `local-models` row is running. An attached asset bundle is not a model and will never appear in the selector — only a completed model download or import does.
 
 **Is my model kept loaded forever?**
 No. The router is started lazily, `maxLoadedModels` defaults to 1, and **Stop** unloads the model and releases VRAM. The router process itself is released when the plugin is disposed, and stopping/restarting DSH tears down the process tree.
@@ -478,10 +517,10 @@ Use the repository's [issue templates](https://github.com/LCCYDWSTW/dsh-local-mo
 
 ## Non-affiliation and license
 
-`dsh-local-models` is an independent community project. It is **not affiliated with, endorsed by, or supported by** DeepSeek, Hugging Face, ModelScope, the llama.cpp project, or any model publisher. Names of model families and services are used only to identify them.
+`dsh-local-models` is an independent community project. It is **not affiliated with, endorsed by, or supported by** DeepSeek, Hugging Face, ModelScope, the llama.cpp project, Unsloth, wiseaser, the Strata project, or any model publisher. Names of model families and services are used only to identify them.
 
 - The plugin source is licensed under the **MIT License** — see [LICENSE](LICENSE).
-- **No model weights** are distributed in this repository or package. Weights and the llama.cpp runtime are downloaded from their original sources under their own licenses and terms; see [NOTICE](NOTICE) and the license link shown for each model.
+- **No model weights** are distributed in this repository or package. Weights, the llama.cpp runtime and the optional attached bundle files are downloaded from their original sources under their own licenses and terms; see [NOTICE](NOTICE) and the license link shown for each model.
 - llama.cpp is MIT-licensed; `fflate` is MIT-licensed. The full original notices for dependencies are in [NOTICE](NOTICE).
 
 If you use this project, you are responsible for complying with the licenses and acceptable-use terms of any model you download and with the terms of the services you use to obtain it.

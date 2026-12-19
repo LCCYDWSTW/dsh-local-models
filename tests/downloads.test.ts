@@ -19,6 +19,8 @@ import { CatalogService } from '../src/host/catalog.js'
 import type { CatalogDownloadPlan } from '../src/host/catalog/types.js'
 import { resolveConfig } from '../src/host/config.js'
 import { DownloadError, DownloadManager } from '../src/host/downloads.js'
+import { BUNDLE_PRESETS, STRATA_QWEN4_BUNDLE } from '../src/host/bundles.js'
+import type { BundlePreset } from '../src/host/bundles.js'
 import { ModelStore } from '../src/host/store.js'
 import type { ResolvedConfig } from '../src/host/config.js'
 import type { CatalogFile, DownloadTask } from '../src/shared/contracts.js'
@@ -1332,4 +1334,107 @@ test('enqueue rejects invalid roles, traversal through an mmproj path and plans 
   } finally {
     await h.cleanup()
   }
+})
+
+test('asset bundle: adopts an existing folder once, resumes and verifies in place, never installs a model', async () => {
+  const engine = Buffer.alloc(48 * 1024, 0x45) // not a GGUF: bundles must not require GGUF magic
+  const model = ggufBytes(96 * 1024, 19)
+  const state = newState({ 'bundle-engine.bin': engine, 'bundle-model.gguf': model })
+  const cdn = await startCdn(state)
+  const h = await makeHarness()
+  const preset: BundlePreset = {
+    id: 'test-kit',
+    taskId: 'bundle-test-kit',
+    modelId: 'test-bundle-model',
+    name: 'Test 8GB Kit',
+    targetDir: 'test-kit-assets',
+    source: 'huggingface',
+    quant: 'UD-IQ4_XS',
+    vendor: 'Test 8GB',
+    description: 'Test bundle',
+    files: [
+      { path: 'engine/engine.bin', url: `${cdn.base}/cdn/bundle-engine.bin`, sizeBytes: engine.length, sha256: sha256(engine) },
+      { path: 'models/model.gguf', url: `${cdn.base}/cdn/bundle-model.gguf`, sizeBytes: model.length, sha256: sha256(model) },
+    ],
+  }
+  const targetDir = path.join(h.dataDir, 'test-kit-assets')
+  await mkdir(path.join(targetDir, 'engine'), { recursive: true })
+  await mkdir(path.join(targetDir, 'models'), { recursive: true })
+  await writeFile(path.join(targetDir, 'engine', 'engine.bin'), engine)
+  const half = Math.floor(model.length / 2)
+  await writeFile(path.join(targetDir, 'models', 'model.gguf'), model.subarray(0, half))
+  let changed = 0
+  const dm = new DownloadManager({
+    store: h.store,
+    catalog: disabledCatalog(),
+    config: h.config,
+    bundles: [preset],
+    onModelsChanged: () => { changed += 1 },
+  })
+  try {
+    await dm.init()
+    const adopted = dm.get('bundle-test-kit')
+    assert.ok(adopted, 'existing folder should be adopted as a download task')
+    assert.equal(dm.list().length, 1)
+    assert.equal(adopted.name, 'Test 8GB Kit')
+    assert.equal(adopted.filesTotal, 2)
+    assert.equal(adopted.source, 'huggingface')
+    await dm.waitForIdle(10_000)
+    const done = dm.get('bundle-test-kit')!
+    assert.equal(done.status, 'completed')
+    assert.equal(done.filesDone, 2)
+    assert.equal(done.totalBytes, engine.length + model.length)
+    assert.equal(done.downloadedBytes, engine.length + model.length)
+    assert.deepEqual(await readFile(path.join(targetDir, 'engine', 'engine.bin')), engine)
+    assert.deepEqual(await readFile(path.join(targetDir, 'models', 'model.gguf')), model)
+    assert.ok(state.ranges.some(entry => entry.name === 'bundle-model.gguf' && entry.range === `bytes=${half}-`), 'partial bundle file should resume with Range')
+    assert.equal(h.store.list().some(item => item.id === 'test-bundle-model'), false, 'bundle must not be installed as a model')
+    assert.equal(existsSync(path.join(h.dataDir, 'models', 'test-bundle-model')), false)
+    assert.equal(changed, 0, 'bundle completion must not toggle models')
+    const persisted = JSON.parse(await readFile(path.join(h.dataDir, 'downloads', 'downloads.json'), 'utf8'))
+    const saved = persisted.tasks.find((task: { id: string }) => task.id === 'bundle-test-kit')
+    assert.equal(saved.status, 'completed')
+    assert.equal('plan' in saved, false)
+    const marker = JSON.parse(await readFile(path.join(h.dataDir, 'downloads', 'bundles.json'), 'utf8'))
+    assert.deepEqual(marker.adopted, ['test-kit'])
+
+    // Dismiss keeps the downloaded bundle files; a restart does not re-adopt it.
+    await dm.action('bundle-test-kit', 'dismiss')
+    await dm.dispose()
+    assert.deepEqual(await readFile(path.join(targetDir, 'models', 'model.gguf')), model)
+    const dm2 = new DownloadManager({ store: h.store, catalog: disabledCatalog(), config: h.config, bundles: [preset] })
+    try {
+      await dm2.init()
+      assert.equal(dm2.list().length, 0, 'dismissed bundle must not be adopted again')
+    } finally {
+      await dm2.dispose()
+    }
+  } finally {
+    await dm.dispose()
+    await cdn.close()
+    await h.cleanup()
+  }
+})
+
+test('Strata Qwen4 bundle preset: six pinned files, safe relative paths and upstream checksums', () => {
+  const bundle = STRATA_QWEN4_BUNDLE
+  assert.equal(BUNDLE_PRESETS.includes(bundle), true)
+  assert.equal(bundle.targetDir, 'qwen4-8gb-strata')
+  assert.equal(bundle.files.length, 6)
+  assert.equal(bundle.files.reduce((sum, file) => sum + file.sizeBytes, 0), 35_580_272_742)
+  const paths = new Set(bundle.files.map(file => file.path))
+  assert.equal(paths.size, bundle.files.length)
+  for (const file of bundle.files) {
+    assert.match(file.path, /^[A-Za-z0-9._/-]+$/)
+    assert.equal(file.path.includes('..'), false)
+    assert.match(file.sha256, /^[0-9a-f]{64}$/)
+    assert.equal(new URL(file.url).protocol, 'https:')
+    assert.ok(file.sizeBytes > 0)
+  }
+  assert.ok(paths.has('engine/strata-engine-0.1.84-windows-x86_64-cuda-cuda13.tar.gz'))
+  assert.ok(paths.has('engine/Strata-0.2.34-windows-x64-setup.exe'))
+  assert.ok(paths.has('models/MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf'))
+  assert.ok(paths.has('models/mmproj-F16.gguf'))
+  assert.ok(paths.has('models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf'))
+  assert.ok(paths.has('models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf'))
 })

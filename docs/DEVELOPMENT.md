@@ -46,7 +46,8 @@ src/
     catalog/     HF + ModelScope clients, curated accessors, quant parsing, paths, errors
     runtime*     router manager, contract, manifest, installer
     adapter*     DSH LLM adapter, history mapping, SSE parsing
-    downloads*   durable download queue + verification
+    downloads*   durable download queue + verification (two lanes)
+    bundles.ts   pinned attached asset-bundle presets (download-only sidecars)
     store.ts     ModelStore (models.json)
     compaction.ts  compaction-basic policy bridge
   client/        browser settings page (React, bundled by tsdown)
@@ -86,7 +87,7 @@ npm run typecheck
 | `tests/adapter-raw.test.ts` | Pure adapter pieces: SSE parsing, history shaping, chunk translation, usage/error classification, URL joining, metadata reads, pre-load cancellation. |
 | `tests/catalog-parse.test.ts` | Quant parsing/grouping, projector (`mmproj`) parsing/pairing and preference order, vision `inputModalities`, URL builders, response mappers, source-classification/provenance mapping, generated curated-data sanity (10 entries incl. 2 vision, 2 official, no network). |
 | `tests/catalog.test.ts` | `CatalogService` with mock HF/ModelScope servers: search (text + vision pipelines), publisher-owner filtering, provenance fields, detail/tree pagination, projector pairing/role/size, gated errors, retries, cache, curated search and vision plans. |
-| `tests/downloads.test.ts` | `DownloadManager` against local mock servers: URL/repo plans, multi-file plans incl. `role: 'mmproj'`, Range resume, 200 restart, SHA-256/magic checks, pause/resume/cancel/retry/dismiss, persistence across restart, traversal rejection. |
+| `tests/downloads.test.ts` | **18 tests** — `DownloadManager` against local mock servers: URL/repo plans, multi-file plans incl. `role: 'mmproj'`, Range resume, 200 restart, SHA-256/magic checks, pause/resume/cancel/retry/dismiss, persistence across restart, traversal rejection. Also bundle plans: one-time adoption + marker, direct in-place transfer, Range resume, size/SHA-256 verification without GGUF magic, no `ModelStore`/`onModelsChanged`, cancel/dismiss semantics, and the six-file Strata preset pin. |
 | `tests/runtime-unit.test.ts` | Runtime units: preset generation, `--version` parsing, candidate priority, router model extraction, load diagnostics, error formatting, hardware parsing/caching, process-tree termination. |
 | `tests/runtime-installer.test.ts` | Offline installer tests with tiny synthetic zip/tar.gz archives: manifest pinning and ordering, install/reuse, concurrent installs, progress, fallbacks, checksum/size rejection, archive traversal/symlink rejection, host allow-list, cancellation, platform support. |
 | `tests/runtime.test.ts` | Real `llama-server` text integration: load → chat → unload, concurrency, cancel, failure diagnosis, dispose. **Skipped** when no test GGUF is found (or no runtime can be detected). |
@@ -122,9 +123,18 @@ $env:DSH_LOCAL_MODELS_TEST_VISION_MMPROJ = 'D:\models\mmproj-SmolVLM-256M-Instru
 npm run test:unit
 ```
 
-On the release machine's Windows run, with all optional real models configured, the full local suite passed **175/175 tests** (the text runtime integration plus the SmolVLM real-image vision integration; the vision round trip took ~3.4 s warm). CI leaves all test-model variables unset, so both the text and vision real-runtime integration tests are skipped there: **173 passed + 2 skipped**. The suite stays offline.
+On the release machine's Windows run, with all optional real models configured, the full local suite passed **177/177 tests** — the text runtime integration, the SmolVLM real-image vision integration (the vision round trip took ~3.4 s warm), and both new bundle tests in `tests/downloads.test.ts`. CI leaves all test-model variables unset, so both the text and vision real-runtime integration tests are skipped there: **175 passed + 2 skipped**. The suite stays offline.
 
-To reproduce the two runs locally: leave the three test-model variables unset for the CI-equivalent run, or set them as shown above (plus `DSH_LOCAL_MODELS_TEST_VISION_*` for vision) for the full 175-test run. There are no new environment variables in 1.2.0; provenance and the memory hint are pure and need no model files or network.
+To reproduce the two runs locally: leave the three test-model variables unset for the CI-equivalent run, or set them as shown above (plus `DSH_LOCAL_MODELS_TEST_VISION_*` for vision) for the full 177-test run. There are no new environment variables in 1.2.1; the bundle tests use only loopback mock servers and temporary directories (the real 35.58 GB kit is never downloaded by `npm test`), and the 1.2.0 provenance and memory-hint tests remain pure.
+
+### Attached bundle tests and manual adoption check
+
+Both bundle tests are in `tests/downloads.test.ts` and are always run (no optional model required):
+
+- `asset bundle: adopts an existing folder once, resumes and verifies in place, never installs a model` — builds a temporary `dataDir` with an existing bundle folder (one complete 48 KiB non-GGUF engine file and one half-written model file), starts a local mock CDN and calls `DownloadManager.init()` with a test preset. It asserts adoption as one task, the complete file being skipped, the partial file resuming with `Range`, exact size/SHA-256 verification without requiring GGUF magic, no `ModelStore` entry and no `models/<id>/` directory, no `onModelsChanged` call, the completed plan dropped from `downloads.json`, and `downloads/bundles.json` recording the adopted id. It then dismisses the task, restarts the manager and checks the files are kept and the task is not adopted again.
+- `Strata Qwen4 bundle preset: six pinned files, safe relative paths and upstream checksums` — asserts the six pinned paths (engine archive, installer, MTP head, `mmproj-F16`, both `UD-IQ4_XS` shards), safe relative paths, 64-hex SHA-256, HTTPS URLs, positive sizes, and the 35,580,272,742-byte total.
+
+To exercise adoption manually on a **throwaway** `dataDir` (not your real one): with DSH stopped, create `<dataDir>/qwen4-8gb-strata/` or place an earlier partial kit there, then start DSH. Check for `已接入附加下载任务：Qwen4-35B-A3B · Strata 8GB 套件（6 个文件）` in `logs/plugin.log`, a normal task in `/state` and the Installed tab, the adopted id in `downloads/bundles.json`, and `plan.kind = 'bundle'` in `downloads/downloads.json`. A fresh `dataDir` with no such folder must show no extra task, and `models.json` must stay unchanged with no `models/qwen4-35b-a3b-strata-8gb/` directory. This path can download up to 35.58 GB, so it is not part of `npm test`; use the mock tests for routine checks. To repeat the adoption test, remove the id from the test data directory's `downloads/bundles.json` marker. The engine archive is never extracted or executed by the plugin; a separately extracted `engine/strata-engine-0.1.84-cuda13/` is not part of the six files.
 
 ## 5. Manual testing in DSH
 
@@ -195,6 +205,7 @@ The pin lives in `src/host/runtime-manifest.ts` (`RUNTIME_RELEASE_TAG`, `RUNTIME
 ### Downloads, catalog and runtime internals
 
 - Download plan shape and source fallback: `src/host/catalog.ts` (`downloadPlan`, `resolveFileRequest`, `CatalogDownloadPlan` in `catalog/types.ts`), consumed by `src/host/downloads.ts`. A repo plan's `files` may contain a `role: 'mmproj'` file that downloads/verifies/installs like any other file. Always add a local mock-server test; never make a default test depend on the network.
+- Attached asset bundles: presets live only in `src/host/bundles.ts` (`BUNDLE_PRESETS`, currently `STRATA_QWEN4_BUNDLE`). Each file must pin a safe relative path, positive byte size, 64-hex SHA-256 and a credential-free `https` URL; `id`/`taskId`/`modelId` are stable and `targetDir` must stay outside `models/`, `partial/`, `downloads/`, `logs/` and `runtime/`. `DownloadManager` adopts an existing preset folder once at init (`downloads/bundles.json` marker), validates restored bundle plans in `validateStoredPlan()`, streams bytes directly to the target paths, verifies size + SHA-256 without GGUF magic, and never calls `ModelStore`, `onModelsChanged`, the runtime installer or any extractor. The downloader runs one model lane + one bundle lane (at most 2 transfers). When changing a preset, update the pin test in `tests/downloads.test.ts`, both READMEs, CHANGELOG and NOTICE; never add unpinned URLs, credentials, or code that extracts/runs the acquired archive or installer. To repeat adoption on a test data dir, remove the preset id from `downloads/bundles.json`.
 - Vision pairing: `groupQuantVariants()` / `chooseProjectorForVariant()` in `src/host/catalog/quant.ts` (same quant first, then `Q8_0 → F16 → BF16 → other`, one projector per variant, included in `sizeBytes`); `inputModalitiesForVariants()` drives the catalog's `inputModalities`; the curated data must keep projector files pinned on both hubs.
 - Local vision import: `src/host/import.ts` (`mmprojPath`, projector-name and conflict rules, no copy); `tests/import.test.ts` and `tests/store.test.ts` cover it.
 - Image input: `src/host/history.ts` (`IMAGE_REQUEST_LIMITS`, `prepareImageUrls`, `readImageRequest`, `image_url` data URLs, placeholder degradation, `UNSUPPORTED_CONTENT` errors), `src/host/adapter.ts` (`resolveAttachments`), and optional `attachments` service injection in `src/host/index.ts`. `tests/history.test.ts` and `tests/vision.test.ts` cover the non-network and real paths.
@@ -214,7 +225,7 @@ Triggers on pushes to `main`, on pull requests, and on manual dispatch. It runs 
 
 `npm ci` → `npm run build` → `npm test` → `npm run verify`
 
-No secrets are needed. Tests are offline; the text and vision runtime integration tests are skipped because no test GGUFs/projectors are present on the runners.
+No secrets are needed. Tests are offline; the text and vision runtime integration tests are skipped because no test GGUFs/projectors are present on the runners, so CI reports **175 passed + 2 skipped** (the full 177-test run requires optional real models). The bundle tests run in CI with tiny mock files.
 
 ### Release (`.github/workflows/release.yml`)
 
@@ -228,9 +239,9 @@ The release is driven by a version tag. There is **no npm publish step and no np
 2. Run locally: `npm ci`, `npm test`, `npm run verify`.
 3. Commit the release, then create and push a tag matching the package version with a leading `v`:
    ```bash
-   git tag v1.2.0
+   git tag v1.2.1
    git push origin main
-   git push origin v1.2.0
+   git push origin v1.2.1
    ```
 4. The workflow (permissions `contents: write`) checks that the tag equals `package.json`'s version (fails before building on a mismatch), runs `npm ci`, `npm run build`, `npm test`, `npm run verify`, runs `npm pack`, writes `SHA256SUMS.txt`, and attaches both files to the GitHub Release for that tag. The built-in `GITHUB_TOKEN` is used through `GH_TOKEN`; no repository secrets are required.
 5. Re-running the workflow for the same tag uploads the assets again (the workflow creates the release if missing and uploads with `--clobber` otherwise).

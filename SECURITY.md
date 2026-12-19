@@ -3,7 +3,8 @@
 ## Supported versions
 
 Security fixes are provided for the latest published `1.x` release of
-`dsh-local-models`, targeting DeepSeek Harness `0.3.0-rc.3`.
+`dsh-local-models` (currently `1.2.1`), targeting DeepSeek Harness
+`0.3.0-rc.3`.
 
 ## Reporting a vulnerability
 
@@ -27,9 +28,29 @@ files in a report.
   downloaded only after explicit user action. Downloads are checked against
   pinned sizes and SHA-256 digests for every file (main model and paired
   projector); archives are rejected if they contain absolute or
-  parent-traversing paths.
+  parent-traversing paths. The optional attached asset bundle is
+  auto-adopted only when its preset folder already exists under `dataDir`;
+  a fresh install with no such folder downloads nothing.
+- **Attached asset bundles are download-only.** A bundle comes only from the
+  static `BUNDLE_PRESETS` table in `src/host/bundles.ts` (currently the
+  Qwen4-35B-A3B Strata 8GB kit, six files, 35,580,272,742 bytes). Adoption at
+  init writes a `downloads/bundles.json` marker, and restored plans are
+  re-validated: safe relative target directory under `dataDir` outside
+  `models/`, `partial/`, `downloads/`, `logs/` and `runtime/`; unique safe
+  relative file paths confined to the bundle directory; positive sizes;
+  64-hex SHA-256; credential-free `http(s)` URLs. Files stream directly into
+  the bundle folder and are verified by exact size + SHA-256 (no GGUF magic,
+  because the kit includes an archive and an installer). Bundle files never
+  enter `models.json`, `models/` or the model selector, and `onModelsChanged`
+  is not fired. Cancel removes only unfinished bundle files; dismiss keeps
+  all files.
 - Repository code, model-card scripts, and executable files from model
-  repositories are never executed. Only `.gguf` model data files are fetched.
+  repositories are never executed. Only `.gguf` model data files are fetched
+  from model repositories. The attached Qwen4 Strata bundle additionally
+  fetches a pinned Strata Windows CUDA 13 engine archive and installer from
+  the GitHub `Niko1221/Strata` release into
+  `<dataDir>/qwen4-8gb-strata/engine/`; the plugin only stores and verifies
+  these bytes and never extracts, executes, installs or loads them.
 - The plugin does not send prompts, image attachments or model files anywhere.
   No telemetry is collected. Search terms are sent only to the catalog source
   the user selects.
@@ -58,8 +79,19 @@ files in a report.
   input to the inference engine. Model parsing bugs in llama.cpp could in
   principle be exploited by a malicious file. Both files are passed to
   llama-server; prefer curated sources, keep the runtime pinned/updated, and
-  only load models from publishers you trust. Other auxiliary files (MTP
-  heads, `dflash`, …) are not used.
+  only load models from publishers you trust. For catalog/repository model
+  downloads, other auxiliary files (MTP heads, `dflash`, …) are not used; the
+  attached bundle's MTP head and projector are only downloaded, never passed
+  to llama-server by this plugin.
+- **The attached bundle's engine archive and installer are third-party
+  binaries.** They are upstream GitHub release assets, not signed, endorsed
+  or audited by this project, and the plugin never runs or installs them. A
+  matching SHA-256 proves only that the bytes match the pinned upstream file;
+  it is not a safety review. The bundle is a download kit, not a model runtime
+  or a Strata installer: the plugin does not convert/prepare the GGUF
+  trunk/pack or run Qwen4. The upstream 8 GB VRAM + 32 GB RAM + NVMe +
+  Strata 0.1.74 benchmark is not a claim that the kit runs on 15 GB-RAM
+  machines. Read the upstream licenses and terms before using the files.
 - The **Official / Third-party provenance badges**, the original-vendor chip
   and the publisher label are rule-based UI hints from an in-plugin registry
   and name/repo-id patterns. They are not a platform certification, audit or
@@ -77,7 +109,7 @@ files in a report.
   GitHub Releases is a network dependency for first-time runtime installation.
 - Model licenses vary. Downloading a model does not grant rights beyond its
   license; check the license link shown before downloading. Gated or private
-  repositories are not supported for download in 1.2.0.
+  repositories are not supported for download in 1.2.1.
 - The optional compaction compatibility bridge edits DSH's `compaction-basic`
   configuration only for this plugin's provider, and only when a top-level,
   active row is addressable; other provider policies and other settings are

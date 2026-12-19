@@ -1,5 +1,6 @@
 import type { ActionResult, DownloadAction, DownloadRequest, DownloadTask } from '../shared/contracts.js';
 import type { CatalogService } from './catalog.js';
+import { type BundlePreset } from './bundles.js';
 import type { ResolvedConfig } from './config.js';
 import type { Logger } from './runtime-contract.js';
 import { ModelStore } from './store.js';
@@ -17,6 +18,8 @@ export interface DownloadManagerOptions {
     connectTimeoutMs?: number;
     /** Time allowed with no body bytes before a read is considered stalled. Default 45s. */
     idleTimeoutMs?: number;
+    /** Preset bundles eligible for one-time adoption from an existing folder. */
+    bundles?: readonly BundlePreset[];
 }
 /** User-facing error from the download layer (has a stable `code`). */
 export declare class DownloadError extends Error {
@@ -44,10 +47,12 @@ export declare class DownloadManager {
     private readonly maxAttempts;
     private readonly connectTimeoutMs;
     private readonly idleTimeoutMs;
+    private readonly bundles;
     private readonly tasks;
     private readonly abortReasons;
     private readonly runs;
     private current;
+    private currentBundle;
     private writeChain;
     private initialized;
     private disposed;
@@ -61,10 +66,31 @@ export declare class DownloadManager {
     private filesForEntry;
     private partPath;
     private cleanupPartial;
+    /**
+     * Absolute directory for a bundle target. Targets are relative to the data
+     * directory and may not overlap the model store, transfers or metadata.
+     */
+    private bundleRoot;
+    private bundleFilePath;
+    /** Active on-disk path for a file: bundle targets live in place, models in partial/. */
+    private downloadPathFor;
+    /**
+     * Adopt a pre-existing preset folder (for example the Qwen4 Strata kit that
+     * was first fetched beside the plugin) as one normal download task. Each
+     * preset is adopted at most once; dismissing the completed task or cancelling
+     * it does not recreate it on the next start.
+     */
+    private adoptPresentBundles;
+    /**
+     * Cancel removes only unfinished bundle files; complete files are kept (the
+     * user may already have extracted/installed the engine or reused the kit).
+     */
+    private cleanupBundlePartials;
     private persist;
     private nextQueued;
-    /** Start the next queued task if the single worker is free. */
+    /** Start queued work in each free lane: one model download and one bundle. */
     private pump;
+    private startTask;
     /** Wait until no task is running or queued (paused/error/completed are idle). */
     waitForIdle(timeoutMs?: number): Promise<void>;
     /** All tasks (active, paused, failed and completed history), insertion order. */

@@ -26,6 +26,7 @@
 - [ ] Not tested — why:
 
 <!-- If a real-runtime check was run, say whether DSH_LOCAL_MODELS_TEST_GGUF was set. Do not claim a visual review that did not happen. -->
+<!-- For an attached-bundle check, say what was exercised (adoption, resume, size/SHA-256) and do not imply the kit was installed, extracted or run. -->
 
 ## Screenshots / logs
 
@@ -39,6 +40,7 @@
 - [ ] `CHANGELOG.md` entry added under the next version / Unreleased.
 - [ ] No secrets, tokens, private prompts, model weights, runtime binaries or personal/local paths in the diff.
 - [ ] Path, checksum and redirect safety preserved for anything touching downloads, archives or the runtime installer.
+- [ ] Attached-bundle changes stay download-only: pinned paths/sizes/SHA-256 and credential-free URLs, target confined under `dataDir` outside reserved directories, one-time adoption marker and cancel/dismiss semantics preserved, never registered in `ModelStore`/`models/`/the selector, and the engine archive/installer are never extracted, executed or installed. README/CHANGELOG caveats (8 GB VRAM + 32 GB RAM + NVMe + Strata 0.1.74 upstream benchmark; no 15 GB-RAM claim) remain accurate.
 - [ ] Vision/image changes keep image data local (DSH attachment service → loopback llama-server only), respect the request limits, and keep text-only placeholder degradation working; `mmproj` files are validated/verified like model weights.
 - [ ] Docs and CHANGELOG state what was tested for vision (e.g. SmolVLM vs. metadata-only Qwen2.5-VL); no unverified vision claim is added.
 - [ ] Source-provenance rules/badges and the minimum-memory estimate (if touched) are described as rule-based/advisory hints — never as platform certification, a quality ranking or measured VRAM — with tests and README wording updated; the legacy `vendor` wire field and compact Publisher select are preserved.

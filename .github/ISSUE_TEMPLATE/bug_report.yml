@@ -15,7 +15,7 @@ body:
     attributes:
       label: Plugin version
       description: Shown on the Plugins page or the Local models page.
-      placeholder: "1.2.0"
+      placeholder: "1.2.1"
     validations:
       required: true
   - type: input
@@ -76,10 +76,11 @@ body:
     id: model-kind
     attributes:
       label: Model type
-      description: Vision models need a paired mmproj projector; text models do not.
+      description: Vision models need a paired mmproj projector; text models do not. Attached asset-bundle tasks are downloads, not models.
       options:
         - Text-only GGUF
         - Vision GGUF with a paired mmproj
+        - Attached asset bundle (e.g. Qwen4 Strata 8GB kit; download task, not a model)
         - Not sure / not model-specific
     validations:
       required: true

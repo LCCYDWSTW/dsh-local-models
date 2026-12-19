@@ -7,7 +7,7 @@ body:
   - type: markdown
     attributes:
       value: |
-    Thanks for the idea! Please describe the problem first and search existing issues for duplicates. Note the 1.2.0 scope: GGUF text models and vision GGUF models paired with an `mmproj` projector through llama.cpp `llama-server`; video/audio input, image editing or generation, training and third-party runtimes are not supported. See the README's known limitations.
+    Thanks for the idea! Please describe the problem first and search existing issues for duplicates. Note the 1.2.1 scope: GGUF text models and vision GGUF models paired with an `mmproj` projector through llama.cpp `llama-server`, plus the pinned attached asset-bundle download task (download-only — it is not a model, installs nothing and runs no Strata or Qwen4). Video/audio input, image editing or generation, training and third-party runtimes are not supported. See the README's known limitations.
   - type: textarea
     id: problem
     attributes:
@@ -36,6 +36,7 @@ body:
         - Vision / image input
         - Source provenance / memory estimate
         - Downloads and verification
+        - Attached asset bundles / Qwen4 Strata kit
         - llama.cpp runtime and installer
         - Model selector / LLM adapter / chat
         - Settings page and accessibility
@@ -55,4 +56,4 @@ body:
       options:
         - label: I searched existing issues and the README for this request.
           required: true
-        - label: This request is not about video/audio input, image generation or editing, training, or an Ollama/LM Studio runtime (out of scope for 1.2.0).
+        - label: This request is not about video/audio input, image generation or editing, training, installing/running Strata or Qwen4, or an Ollama/LM Studio runtime (out of scope for 1.2.1).

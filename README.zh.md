@@ -11,11 +11,11 @@
 
 ## 这是什么
 
-`dsh-local-models` 为 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）增加一个 **设置 → 本地模型** 页面，并注册一个名为 `local-models` 的原生 DSH LLM Provider。在这个页面里，你可以搜索内置的锁定精选、Hugging Face 或 ModelScope，选择量化版本并断点续传下载、校验；也可以导入本机已有的 `.gguf` 文件；下载完成后，在插件托管的 llama.cpp `llama-server` 运行时上启动或关闭模型。自 **1.2.0** 起还支持**本地视觉 GGUF 模型**：带配套视觉投影文件（`mmproj`）的模型可以在普通 DSH 对话里接收图片附件，并在这台电脑上完成识图。
+`dsh-local-models` 为 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）增加一个 **设置 → 本地模型** 页面，并注册一个名为 `local-models` 的原生 DSH LLM Provider。在这个页面里，你可以搜索内置的锁定精选、Hugging Face 或 ModelScope，选择量化版本并断点续传下载、校验；也可以导入本机已有的 `.gguf` 文件；下载完成后，在插件托管的 llama.cpp `llama-server` 运行时上启动或关闭模型。自 **1.2.0** 起还支持**本地视觉 GGUF 模型**：带配套视觉投影文件（`mmproj`）的模型可以在普通 DSH 对话里接收图片附件，并在这台电脑上完成识图。**1.2.1** 新增只下载的**附加下载套件**任务，用于社区 Qwen4-35B-A3B Strata 8GB 方案——它出现在下载任务列表里，但不是模型（见[附加下载套件](#附加下载套件)）。
 
 已安装的模型通过 DSH 自己的 LLM 注册表暴露，因此会自动出现在输入框下方的原生模型选择器以及 `/model` 菜单里——没有另一套聊天窗口。对话与图片附件只会发送给本机的运行时：使用本地模型不需要云端 API Key，插件也不收集任何遥测数据。
 
-插件是一个 DSH **bundle**：Host 端注册 LLM 适配器和设置页 API，浏览器端只注册一个设置分区。模型权重、视觉投影文件和 llama.cpp 运行时都不会放在本仓库或 npm 包里，只会在你主动操作时下载。
+插件是一个 DSH **bundle**：Host 端注册 LLM 适配器和设置页 API，浏览器端只注册一个设置分区。模型权重、视觉投影文件、llama.cpp 运行时以及可选的附加套件文件都不会放在本仓库或 npm 包里，只会在需要时下载。
 
 ## 功能特性
 
@@ -24,7 +24,8 @@
 - **在线搜索**——搜索 Hugging Face / ModelScope 公开仓库（支持文字与视觉：接受 `image-text-to-text` / `visual-question-answering` 流水线的 GGUF 仓库），查看仓库中的 GGUF 文件，按量化分组（包括多分片；视觉量化会列出并计入自动配对的 `mmproj`），用紧凑的「发布者」下拉筛选当前结果，下载前即可查看许可证信息。结果与详情会显示**发布者**（仓库所有者）、**原厂官方 / 第三方社区**徽标，以及与原厂不同时的原厂提示；下方附有简短来源图例。详见[如何看原厂、官方与第三方/社区上传](#如何看原厂官方与第三方社区上传)。「视觉 / Vision」徽标仅表示带配套视觉投影，与来源无关。
 - **来源标识（1.2.0）**——每个目录结果都会区分：模型原厂（`modelVendor`）、仓库发布者（`publisher`，即 owner/上传账号）与发布者类型（`publisherKind`）：只有发布者是该原厂已知官方账号时才标 `official`，其余一律 `community`（第三方量化、团队/实验室、个人及未识别品牌）。「发布者」下拉对所有来源都按仓库 owner 过滤。这些是插件内置识别规则，不是平台认证，也不是质量评级。
 - **最小显存提示（1.2.0）**——模型库结果卡、详情与每个量化行都会显示按文件大小（含配对 `mmproj`）计算的**下界**估算：`sizeBytes + max(sizeBytes × 0.15, 768 MiB)`，并与本机显存（未报告显存时用系统内存）比较。明显超出时会显示警示 chip，但不会禁用任何按钮，也不改变下载或运行。
-- **安全、可续传的下载**——单队列，重启后仍保留任务；HTTP `Range` 断点续传（校验 `206`，若源站返回 `200` 则只重新下载该文件）；暂停/继续/取消/重试/移除；完成后校验大小、SHA-256 与 `GGUF` 文件头；手动跟随重定向并只对同源请求携带鉴权；另支持可选 SHA-256 的直链下载。视觉量化是多文件下载：主模型与配对的 `mmproj` 会一起下载、校验并安装。
+- **附加下载套件（1.2.1）**——只下载的预设可以像模型一样出现在同一个任务列表里，但不会成为模型。目前唯一的预设是 **Qwen4-35B-A3B Strata 8GB 套件**：6 个锁定文件（35,580,272,742 字节，约 33.14 GiB）——Unsloth `UD-IQ4_XS` 两分片、`MTP` `Q8_0` draft 头、`mmproj-F16`，以及 Strata Windows CUDA 13 引擎归档与安装包——下载到 `<dataDir>/qwen4-8gb-strata/`。启动时若预设目录已存在，会一次性接入为任务；已完成文件跳过，未完成文件用 HTTP Range 续传，所有文件都按锁定的字节大小 + SHA-256 校验（不要求 `GGUF` magic）。套件文件不会被移动到 `models/`，也不会出现在模型选择器里。详见[附加下载套件](#附加下载套件)。
+- **安全、可续传的下载**——重启后仍保留任务；HTTP `Range` 断点续传（校验 `206`，若源站返回 `200` 则只重新下载该文件）；暂停/继续/取消/重试/移除；模型文件校验大小、SHA-256 与 `GGUF` 文件头；手动跟随重定向并只对同源请求携带鉴权；另支持可选 SHA-256 的直链下载。视觉量化是多文件下载：主模型与配对的 `mmproj` 会一起下载、校验并安装。模型下载之间一次只跑一个；附加下载套件使用单独的一条传输通道，只按精确大小 + SHA-256 校验。
 - **托管 llama.cpp 运行时**——一键安装锁定的官方 llama.cpp **b13146**（Windows x64、Linux x64、macOS arm64/x64）：资源地址、字节大小与 SHA-256 均来自固定清单，校验通过后才解压；zip/tar.gz 安全解压，暂存目录原子替换，无需管理员权限。也可以使用已有的 `llama-server`（自动探测或手动配置）；b12823 用于实际加载/对话验证，b13146 已真实安装并通过 `--version` 验证。
 - **Router 生命周期**——单个惰性启动的 `llama-server` router 为全部已安装模型服务；支持启动/关闭模型、模型变更后重载预设、首次对话按需加载、轮询状态，以及确定性地归还显存（连同完整子进程树一起回收）。
 - **原生 LLM 适配器**——流式文本、推理内容、工具调用/结果与 token 用量；即使发生错误或取消，也保证以恰好一个 `finish` 结束。
@@ -40,20 +41,23 @@
 - **Node.js ≥ 22.19** 为包声明的运行要求；CI 与已验证的构建使用 **Node 24**。
 - 受运行时安装器支持的 64 位平台（见下表），或自行准备兼容的 `llama-server`。
 - 通过命令行安装插件时需要 **pnpm**（DSH Desktop / Web 的「插件」页使用 DSH 自带的包管理器）。
-- 支持 **GGUF 文字模型**与**带配套 `mmproj` 投影文件的视觉 GGUF 模型**（前提是 llama.cpp 支持该架构）。1.2.0 不包含音频/视频输入、图片编辑或生成、训练或微调。
+- 支持 **GGUF 文字模型**与**带配套 `mmproj` 投影文件的视觉 GGUF 模型**（前提是 llama.cpp 支持该架构）。1.2.1 不包含音频/视频输入、图片编辑或生成、训练或微调。
+- **附加下载套件（1.2.1）** 只负责下载；目前唯一的预设包含 Strata Windows CUDA 13 套件文件，但插件不安装、不运行 Strata，也不会通过 `llama-server` 加载 Qwen4。详见[附加下载套件](#附加下载套件)。
 
 **已在真实应用中验证**
 
 - **Windows 11 x64 + NVIDIA GeForce RTX 4060 Laptop GPU（8 GB 显存）**、DSH Desktop 0.3.0-rc.3，通过真实插件 API 验证：插件从本机绝对目录安装并启用；「本地模型」设置分区成功实时注册；精选目录完整显示 10 个条目；真实 ModelScope 搜索成功；本机 Qwen3-1.7B GGUF 按路径导入，并在托管的 `llama-server` router（b12823）上完成启动 → 对话 → 关闭；精选 Qwen2.5-0.5B-Instruct（491 MB）经 ModelScope 回退下载成功，并通过大小、SHA-256 与 GGUF 校验；暂停/继续与模式切换可用；删除外部导入后原文件保留，重新导入成功。锁定的 b13146 运行时安装成功并通过 `--version` 校验，但未用它跑对话。**b12823**（`$DSH_HOME/tools/llama-b12823`）用于实际加载/对话，**b13146**（`<dataDir>/runtime/llama-b13146`）已安装并通过 `--version` 验证。
 - **真实视觉推理（仅 SmolVLM）**——在同一台 Windows 11 + RTX 4060 8 GB 机器上，**b12823** 通过真实的 runtime 预设（`mmproj = …`）与 `POST /v1/chat/completions` 加载了 `SmolVLM-256M-Instruct-Q8_0.gguf` 与 `mmproj-SmolVLM-256M-Instruct-Q8_0.gguf`。对一张红底、写有 **42** 的图片，模型回答 **“42”**、背景回答 **“Red”**；纯文本对话也正常。加载后约占用 **393 MiB** 显存（Windows 任务管理器口径），卸载后回到约 **10 MiB**。**Qwen2.5-VL-3B-Instruct 本轮没有做真机识图验证**——只在两个源上锁定了元数据与文件，格式相同。
+- **附加下载套件接入（仅下载）**——在同一台 Windows 11 x64 机器上，已存在的 `<dataDir>/qwen4-8gb-strata/` 目录在插件重载时被接入为任务 `bundle-qwen4-strata-8gb`；日志显示 `已接入附加下载任务：Qwen4-35B-A3B · Strata 8GB 套件（6 个文件）`。套件任务与一个 Qwen4 Q4_K_M 模型下载同时进行（一条模型通道 + 一条套件通道）。检查时 6 个文件中已完成 2 个——引擎归档与安装包，二者 SHA-256 均与锁定值一致——MTP 文件已通过 HTTP Range 续传并持续增长。这只验证了下载/校验任务：套件没有被运行，也没有从套件安装任何模型。
 - **真实搜索结果上的来源分类**——对反馈中的 `Qwen4-35B-A3B` 案例做了真实搜索复核：来自 `unsloth`、`ggml-org`、`strata-engine`、`liu19750505`、`ISTA-DASLab`、`ukisai` 的仓库都识别为 `modelVendor: Qwen` 且 `publisherKind: community`；只有 `Qwen/...` owner 才会是 `official`。同理 `unsloth/gemma-3-1b-it-GGUF` → Google/community，`google/gemma…` → official，`ggml-org/SmolVLM…` → Hugging Face/community，`HuggingFaceTB/SmolVLM…` → official。精选 10 条中只有两个 `Qwen/...` 条目是 `official`，其余 8 条为 `community`。
-- 自动化测试默认离线运行，使用本机回环 mock 服务器（另有需要真实 GGUF 与 `llama-server` 的可选集成测试）。在该 Windows 机器上，配置全部可选真实模型后，完整本地测试套件 **175/175 项**全部通过——包括文字 runtime 集成，以及 SmolVLM 真实识图集成（`tests/vision.test.ts`：DSH adapter → 附件读取 → 真实 llama-server + `mmproj`）。CI 默认没有测试模型，两个真实 runtime 集成测试都会跳过：**173 项通过 + 2 项跳过**。
+- 自动化测试默认离线运行，使用本机回环 mock 服务器（另有需要真实 GGUF 与 `llama-server` 的可选集成测试）。在该 Windows 机器上，配置全部可选真实模型后，完整本地测试套件 **177/177 项**全部通过——包括文字 runtime 集成、SmolVLM 真实识图集成（`tests/vision.test.ts`：DSH adapter → 附件读取 → 真实 llama-server + `mmproj`），以及 `tests/downloads.test.ts` 中两个新的套件测试（该套件共 18 项：一次性接入/续传/校验/不安装模型，以及六文件预设的固定值）。CI 默认没有测试模型，两个真实 runtime 集成测试都会跳过：**175 项通过 + 2 项跳过**。
 - 设置页 UI 有客户端逻辑与文案测试覆盖；本版本不声称做过逐屏、逐像素的视觉验收。
 
 **未做端到端验证的部分**
 
 - **macOS 与 Linux** 没有在对应系统的真机上跑完整应用流程。它们的运行时安装流程有单元测试覆盖，并验证过真实 macOS 归档的解压，但没有在对应系统上完成完整的应用/对话验证。
 - 除清单内资源之外的其他 GPU 后端（例如 CUDA 构建）以及 Ollama、LM Studio、node-llama-cpp 等其他运行时没有接入。你可以把 `runtime.executable` 指向其他支持 router API 的 `llama-server` 构建。
+- **附加的 Qwen4 Strata 套件没有实际运行。** 插件只负责接入、下载与校验；没有做 Qwen4 生成、Strata 安装或基准复现。上游基准使用的硬件（8 GB 显存 + 32 GB 内存 + NVMe + Strata 0.1.74）不是对本仓库测试机器或 15 GB 内存机器的性能声明。
 
 **DSH Desktop 0.3.0-rc.3 的压缩限制**
 
@@ -72,19 +76,19 @@
 
 ## 安装
 
-> **1.2.0 通过 GitHub Release 分发，不在 npm 上。** 发布工作流会把插件打包并作为 GitHub Release 附件上传，不需要 npm token。当前无法仅凭包名从 npm 源安装。
+> **1.2.1 通过 GitHub Release 分发，不在 npm 上。** 发布工作流会把插件打包并作为 GitHub Release 附件上传，不需要 npm token。当前无法仅凭包名从 npm 源安装。
 
 安装入口就是 DSH 自己的 **插件** 页面（DSH 0.3.0-rc.3：侧边栏 → **插件** → **添加插件**；英文界面：**Plugins** → **Add plugin**）。对话框会先读取你填入的包说明，再用 pnpm 安装，因此插件会成为 DSH profile 的依赖，而不是手工拷贝进去的文件夹。
 
 ### 方式 A——GitHub Release 归档包（推荐）
 
 1. 打开 [Releases](https://github.com/LCCYDWSTW/dsh-local-models/releases) 页面，下载本次发布的附件：
-   - `dsh-local-models-1.2.0.tgz`——由 `npm pack` 生成的安装包（已包含构建好的 Host 与浏览器端文件）；
+   - `dsh-local-models-1.2.1.tgz`——由 `npm pack` 生成的安装包（已包含构建好的 Host 与浏览器端文件）；
    - `SHA256SUMS.txt`——归档包的 SHA-256 校验值。
-   可选校验：Linux/macOS 运行 `sha256sum -c SHA256SUMS.txt`；PowerShell 运行 `Get-FileHash .\dsh-local-models-1.2.0.tgz -Algorithm SHA256` 后核对。
+   可选校验：Linux/macOS 运行 `sha256sum -c SHA256SUMS.txt`；PowerShell 运行 `Get-FileHash .\dsh-local-models-1.2.1.tgz -Algorithm SHA256` 后核对。
    安装请使用 Release `.tgz`。GitHub 自动生成的「Source code」压缩包只是仓库快照，并不是 CI 为本次发布构建并验证的产物。
 2. 在 DSH 中打开侧边栏的 **插件** 页面，点击 **添加插件**。
-3. 在「包名或地址」中填入下载文件的**绝对路径**，例如 `C:\Users\you\Downloads\dsh-local-models-1.2.0.tgz` 或 `/home/you/Downloads/dsh-local-models-1.2.0.tgz`，然后点击 **安装**。
+3. 在「包名或地址」中填入下载文件的**绝对路径**，例如 `C:\Users\you\Downloads\dsh-local-models-1.2.1.tgz` 或 `/home/you/Downloads/dsh-local-models-1.2.1.tgz`，然后点击 **安装**。
 4. DSH 会检查并安装插件（连同唯一运行时依赖 `fflate`），完成后提供 **立即启用**。启用该 bundle；只有对话框提示时才需要重启 DSH。
 5. 打开 **设置 → 本地模型**，确认页面已出现。
 
@@ -106,7 +110,7 @@ npm run build
 0.3.0-rc.3 的 CLI 会把 profile 名之后的参数原样交给 pnpm：
 
 ```powershell
-dsh plugin --profile web add "C:\Users\you\Downloads\dsh-local-models-1.2.0.tgz"
+dsh plugin --profile web add "C:\Users\you\Downloads\dsh-local-models-1.2.1.tgz"
 # 或已构建的源码目录：
 dsh plugin --profile web add "C:\dev\dsh-local-models"
 ```
@@ -117,11 +121,11 @@ dsh plugin --profile web add "C:\dev\dsh-local-models"
 
 - 在 DSH 0.3.0-rc.3（Desktop）中，插件以 **本机绝对目录** 的方式安装并启用在 desktop profile 中，记录为 `link:` 依赖。
 - 0.3.0-rc.3 插件管理器的「添加插件」对话框接受包名、Git 地址、tarball 与绝对本地路径；其 spec 解析器（接受本地 `.tgz` 路径、tarball URL 和 Git URL）在编写本指南时已核对。
-- **直接从 Git URL 安装没有在 1.2.0 上实际验证过。** 由于 1.2.0 不在 npm 上，也无法通过 npm 源安装。为了使用最稳妥的路径，请用方式 A 的本地 `.tgz` 路径或方式 B 的本地目录。
+- **直接从 Git URL 安装没有在 1.2.1 上实际验证过。** 由于 1.2.1 不在 npm 上，也无法通过 npm 源安装。为了使用最稳妥的路径，请用方式 A 的本地 `.tgz` 路径或方式 B 的本地目录。
 
 ### 验证与更新
 
-- 「插件」页面应显示 `dsh-local-models` 1.2.0 已启用，`local-models` 行正在运行。
+- 「插件」页面应显示 `dsh-local-models` 1.2.1 已启用，`local-models` 行正在运行。
 - 更新方式：在「插件」页面卸载后，安装新版本的 Release `.tgz`（或重新添加构建后的目录）。模型、下载任务与运行时都在插件包之外，重装不会丢失。
 - 卸载方式：在「插件」页面移除插件即可。数据目录**不会**自动删除——如果要连权重与运行时一起清理，请参考[数据目录](#数据目录)。
 
@@ -130,7 +134,7 @@ dsh plugin --profile web add "C:\dev\dsh-local-models"
 1. 打开 **设置 → 本地模型**。页面顶部会显示检测到的硬件、引擎状态与数据目录。
 2. **准备推理引擎。** 如果没有找到 `llama-server`，页面横幅会提供 **安装运行时**：它会从 GitHub Releases 下载适用于当前平台的锁定 llama.cpp **b13146** 资源，校验字节大小与 SHA-256 后安全解压到 `<dataDir>/runtime/llama-b13146/`，随后自动识别——不需要管理员权限，也不需要重启 DSH。如果当前网络无法访问 GitHub Releases，可以自行安装 llama.cpp（b12823 用于实际加载/对话验证；b13146 已安装并通过 `--version` 验证），再设置 `runtime.executable` 或 `DSH_LLAMA_SERVER`，然后点击 **重新检测**。
 3. **选择模型。** 在 **模型库** 中选择 **精选**（离线、锁定）、**Hugging Face** 或 **ModelScope**；按发布者筛选（结果中有多个发布者时出现紧凑的下拉框），打开结果查看许可证，选择量化版本（推荐项会标注），然后点击 **下载**。支持视觉的仓库与模型会带小「**视觉**」徽标；视觉量化行会注明包含配套视觉投影文件，并显示合计大小。
-4. **等待下载完成。** 任务会出现在 **已安装** 标签页。下载同时只进行一个；可以暂停、继续、取消、重试或移除。任务状态会持久化；DSH 重启后，被中断的任务会恢复为「已暂停」，可继续下载。每个文件都通过大小、SHA-256（已知时）与 `GGUF` 文件头校验后，任务才会完成——包括主模型，以及视觉量化自动配对的 `mmproj`。
+4. **等待下载完成。** 任务会出现在 **已安装** 标签页。模型下载同时只进行一个；附加下载套件有独立通道（见[附加下载套件](#附加下载套件)）。可以暂停、继续、取消、重试或移除。任务状态会持久化；DSH 重启后，被中断的任务会恢复为「已暂停」，可继续下载。每个文件都通过大小、SHA-256（已知时）与 `GGUF` 文件头校验后，模型任务才会完成——包括主模型，以及视觉量化自动配对的 `mmproj`。附加下载套件只按精确字节大小与锁定的 SHA-256 校验，不会被安装为模型。
 5. **加载模型。** 在「已安装」卡片上点击 **启动** 可预加载；也可以直接去模型选择器里选中它——首次请求会按需加载。点击 **关闭** 会卸载模型并释放显存。默认同时只保留一个已加载模型（`maxLoadedModels`）。
 6. **开始对话。** 在输入框下方的模型选择器或 `/model` 菜单中选择该模型。它位于 `providerName` 指定的分组下（默认「本地模型」；想要英文分组名可在配置中改成 `Local models` 等）。
 7. **选择对话模式。** 每个模型可在「已安装」卡片上切换 **轻聊** / **标准**。轻聊只发送精简人设和纯文本的用户/助手消息，不发送工具；标准发送 DSH 的完整指令、当前工具定义，并映射工具调用与结果。默认是轻聊，对上下文较小或能力较弱的模型更稳妥。
@@ -138,6 +142,30 @@ dsh plugin --profile web add "C:\dev\dsh-local-models"
 9. **视觉（图片输入）。** 在输入框的模型选择器里选择视觉模型（它声明接受 `['text', 'image']`），然后照常附加图片。插件会通过 DSH 的附件服务读取附件，生成请求图（最长边 ≤ 1280 px、总像素 ≤ 1280×1280、硬上限 4 MiB / 目标 3 MiB），再以 `image_url` data URL 发给回环地址的 llama-server。图片不会离开这台电脑。纯文字模型不会有这个能力，图片仍显示为占位文本。视觉模型必须有配套且兼容的 `mmproj`；缺少投影文件时会以明确的加载/不支持内容错误失败，而不是猜测处理。
 
 > **提示：** 模型下载可能有好几个 GB，磁盘空间不足时无法完成。`models/`、未完成的 `partial/` 以及安装的运行时都位于页面显示的数据目录下；可以在配置里把 `dataDir` 换到其他磁盘。
+
+## 附加下载套件
+
+**附加下载套件**是插件在模型库旁边下载并校验、但不安装为本地模型的一组预设上游文件。目前唯一的预设是 **Qwen4-35B-A3B Strata 8GB 套件**（`qwen4-strata-8gb`），即社区 wiseaser 8 GB 显存路线的原始输入集。它是**下载套件**，不是模型运行时，也不是 Strata 安装器。
+
+**下载内容。** 6 个锁定文件，合计 **35,580,272,742 字节**（约 33.14 GiB / 35.58 GB），全部位于 `<dataDir>/qwen4-8gb-strata/` 下：
+
+| `qwen4-8gb-strata/` 下的路径 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| `engine/strata-engine-0.1.84-windows-x86_64-cuda-cuda13.tar.gz` | 532,961,619 | `17ad9e29bb3670d3708f717fd2371aa0da441836ab61e0a35051c57bda917740` |
+| `engine/Strata-0.2.34-windows-x64-setup.exe` | 104,681,235 | `fed079fb50131d6e96654a50648bc5dc18c7d3dd854b5df823032df44901466b` |
+| `models/MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf` | 2,006,805,984 | `09ee7bbed8eb6e8108c4d5eadbfb34f24e899a74ebae65a6675e7b0d660d7cf6` |
+| `models/mmproj-F16.gguf` | 899,283,200 | `3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6` |
+| `models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf` | 11,520,258,240 | `419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4` |
+| `models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` | 20,516,282,464 | `9ac1d6d207656af457571f7acd06896f0af1a71c40cd14ea1c99d2c1d2bd1832` |
+
+来源：MTP 头、`mmproj` 与第 2 分片来自 `hf-mirror.com` 的 `unsloth/Qwen4-35B-A3B-GGUF`；第 1 分片来自 ModelScope（同一仓库）；引擎归档与安装包来自 GitHub `Niko1221/Strata` 的 `v0.2.34` release。预设 URL 是固定的，`HF_ENDPOINT` / `MODELSCOPE_ENDPOINT` 不会改写它们。任务列表中的来源标签为 `Hugging Face`，量化为 `UD-IQ4_XS`，vendor 为 `Strata 8GB`。插件不会解压引擎归档；另行解压出的 `engine/strata-engine-0.1.84-cuda13/` 目录不属于这 6 个锁定文件。
+
+- **如何出现。** 启动时，如果 `<dataDir>/qwen4-8gb-strata/` 已存在（例如之前手工/外部脚本下载过），且 `qwen4-strata-8gb` 还没有记录在 `<dataDir>/downloads/bundles.json`（`{ version: 1, adopted: [...] }`）中，插件会登记一个普通排队任务 `bundle-qwen4-strata-8gb`，并在 `downloads.json` 中持久化 `bundle` 计划。目标路径上已有的文件会被视为部分或完整：完整文件跳过，部分文件用 HTTP Range 续传，然后全部 6 个文件核对锁定的字节大小与 SHA-256。全新安装且没有该目录时不会多出任务；任务列表里也没有单独的「添加套件」按钮。标记保证取消或移除后不会再次接入。
+- **任务列表中。** 该行显示 `Qwen4-35B-A3B · Strata 8GB 套件`、meta `Hugging Face · UD-IQ4_XS · Strata 8GB`、进度、速度/ETA 与 `文件 x/6`，并沿用普通的暂停/继续/取消/重试/移除操作。完成后显示 `已完成` 并提供 `移除记录`，已下载文件保留。
+- **调度。** 普通模型下载之间仍一次只跑一个。套件有独立通道，因此一个套件传输可以与一个模型下载同时进行（最多 2 个并发传输）。暂停会保留套件目录中已有的字节，继续时用 HTTP Range 续传；DSH 重启后被中断的套件任务会恢复为「已暂停」。`waitForIdle` 同时覆盖两条通道。
+- **取消与移除。** 取消只删除未完成的套件文件，已完成的文件（以及另行解压的引擎）保留。移除（仅在完成或失败后可用）保留全部已下载文件。要释放磁盘空间，请自行删除 `<dataDir>/qwen4-8gb-strata/`。
+- **不是模型。** 套件文件直接流式写入套件目录，不会移动到 `models/`，也永远不会进入 `models.json`、`local-models` provider 或模型选择器；不会触发 `onModelsChanged`。校验要求精确大小 + SHA-256，但不要求 `GGUF` magic（套件包含 `.tar.gz` 与 `.exe`）。
+- **它不是什么。** 插件不会解压引擎、运行安装包、转换或准备 GGUF trunk/pack、启动 Strata，也不会通过 `llama-server` 运行 Qwen4；这些仍需由 Strata 自己准备和使用。社区基准使用 **8 GB 显存 + 32 GB 内存 + NVMe + Strata 0.1.74**；本次锁定的是同一发布线中较新的 engine 0.1.84 与 installer 0.2.34。本仓库/插件不声称该套件能在 15 GB 内存机器上运行，也不声称插件能运行 Qwen4。引擎归档与安装包是第三方上游二进制文件；本项目不会执行或为其背书。
 
 ## 如何选择量化版本
 
@@ -156,8 +184,8 @@ dsh plugin --profile web add "C:\dev\dsh-local-models"
 插件还会应用这些规则：
 
 - **多分片模型**（`…-00001-of-0000N.gguf` 等）会合并成一个变体；**所有分片都会下载**并计入显示的大小，预设指向第一个分片。
-- **视觉投影文件（`mmproj`）** 会自动与量化配对：每个变体只选一个投影文件，优先与主模型同 quant 的，其次按 `Q8_0` → `F16` → `BF16` → 其他已知 quant 的顺序选择。选中的投影文件会写入该变体说明并计入大小；目录只会自动选择一个（界面不提供手动更换投影文件的入口）。MTP 头、`dflash` 等非投影辅助文件仍会被跳过。
-- **显存/内存的经验估算**是 `文件大小 + KV 缓存 + 计算缓冲区 + 运行开销`，而不只是文件大小。KV 缓存随 `contextWindow` 与模型的层数/注意力头数增长；1.2.0 的下载模型使用配置里的 `contextWindow`（默认 8192）。如果加载失败或机器开始换页，请换更小的模型/量化版本，或在下载前调低 `contextWindow`。模型库还会自动显示下界提示——见下文「最小显存/内存估算」。
+- **视觉投影文件（`mmproj`）** 会自动与量化配对：每个变体只选一个投影文件，优先与主模型同 quant 的，其次按 `Q8_0` → `F16` → `BF16` → 其他已知 quant 的顺序选择。选中的投影文件会写入该变体说明并计入大小；目录只会自动选择一个（界面不提供手动更换投影文件的入口）。对于模型库/仓库下载，MTP 头、`dflash` 等非投影辅助文件仍会被跳过；附加的 Qwen4 Strata 套件是单独的预设，会显式包含一个锁定的 MTP 头。
+- **显存/内存的经验估算**是 `文件大小 + KV 缓存 + 计算缓冲区 + 运行开销`，而不只是文件大小。KV 缓存随 `contextWindow` 与模型的层数/注意力头数增长；下载模型使用配置里的 `contextWindow`（默认 8192）。如果加载失败或机器开始换页，请换更小的模型/量化版本，或在下载前调低 `contextWindow`。模型库还会自动显示下界提示——见下文「最小显存/内存估算」。
 - 在已验证的 8 GB 显存 RTX 4060 Laptop 上，端到端测试模型是 Qwen3-1.7B Q4_K_M。不要假设 8B 模型的 Q4 版本一定能放进 8 GB 显存：单文件就约 5 GB，还没算 KV 缓存与运行开销。
 
 ### 最小显存/内存估算
@@ -207,12 +235,13 @@ dsh plugin --profile web add "C:\dev\dsh-local-models"
 
 视觉仓库会根据上游任务/流水线元数据与 GGUF 证据识别；对应模型带「视觉 / Vision」徽标与 `inputModalities: ['text', 'image']`。每个量化会自动配对恰好一个 `mmproj` 投影文件（优先与主模型同 quant 的投影，其次按 `Q8_0`、`F16`、`BF16`、其他已知 quant 的顺序），以 `role: 'mmproj'` 加入该变体文件并计入变体和模型大小。只有带配对投影文件的变体才开放图片输入；单独的 `mmproj` 不能当作语言模型加载。
 
-**1.2.0 不支持下载受限（gated）或私有仓库。** 如果仓库要求先接受许可或登录，页面会给出模型页面链接。请自行接受条款并下载文件，然后用 **添加模型 → 导入本机文件** 登记。
+**1.2.1 不支持下载受限（gated）或私有仓库。** 如果仓库要求先接受许可或登录，页面会给出模型页面链接。请自行接受条款并下载文件，然后用 **添加模型 → 导入本机文件** 登记。
 
 ### 许可
 
 - **插件代码**采用 MIT 许可——见 [LICENSE](LICENSE)。
 - **模型权重**不包含在本仓库或安装包中。每个模型受其自身许可证与使用条款约束（内置精选包括 Apache-2.0、MIT、Llama 3.1 社区许可与 Gemma 使用条款）。下载模型不会获得超出其许可证的权利；请先阅读页面上显示的许可链接。
+- **附加套件文件**同样不包含在本仓库或安装包中。Qwen4 Strata 8GB 套件下载的是原始上游文件（列出的 hf-mirror/ModelScope URL 上的 Unsloth Qwen4 输入，以及 GitHub release 上的 Strata 引擎归档/安装包）。每个文件仍受其自身上游许可证与条款约束；插件的下载与 SHA-256 校验不授予任何权利，也不构成背书。
 - **llama.cpp** 采用 MIT 许可，由插件按需从 `ggml-org/llama.cpp` 官方 GitHub Releases 下载，不随包分发二进制。第三方声明见 [NOTICE](NOTICE)。
 - **fflate**（zip/tar.gz 解析）采用 MIT 许可，是插件唯一的运行时依赖。
 - 模型名与服务名仅用于标识，相关商标归各自所有者。
@@ -221,8 +250,9 @@ dsh plugin --profile web add "C:\dev\dsh-local-models"
 
 - 精选下载锁定到具体提交、每个文件的字节数与 SHA-256。
 - 在线仓库下载在源站提供时使用逐文件 SHA-256；大小与 GGUF magic 始终校验。
+- 附加下载套件按预设锁定的字节大小与 SHA-256 校验；这里故意不要求 `GGUF` magic，因为套件同时包含 `.tar.gz` 引擎归档与 `.exe` 安装包。插件只校验这些文件，绝不执行或安装它们。
 - 运行时安装器在解压任何内容之前，先按固定清单核对归档包的大小与 SHA-256；重定向只允许 GitHub 相关主机；归档中若出现绝对路径、`..`、盘符或越界的符号链接/硬链接都会被拒绝。
-- 下载先写入 `partial/<taskId>/<n>.part`；只有全部文件通过校验并移动到 `models/<modelId>/` 后，模型才会出现在已安装列表中。
+- 模型下载先写入 `partial/<taskId>/<n>.part`；只有全部文件通过校验并移动到 `models/<modelId>/` 后，模型才会出现在已安装列表中。套件文件则直接流式写入 `<dataDir>/qwen4-8gb-strata/` 下的目标路径；它们在原地校验，不会被移动到 `models/`，也不会加入 `models.json`。
 
 ## 如何看原厂、官方与第三方/社区上传
 
@@ -285,7 +315,7 @@ dsh plugin --profile web add "C:\dev\dsh-local-models"
 | `runtime.startupTimeoutSeconds` | `120` | 等待 router 健康以及等待模型加载完成的秒数（10–600）。 |
 | `runtime.memoryMarginMiB` | `512` | router 每个设备应保留的空闲显存（`--models-memory-margin`，0–65536）。 |
 
-`contextWindow`、`maxTokens` 与 `defaultMode` 在下载或导入模型时生效。已有条目保留 `models.json` 中记录的值；之后修改配置只影响新安装的模型。1.2.0 的设置页只提供逐模型的**模式**切换；如需不同的上下文/回复上限，请在下载前把配置设为目标值。
+`contextWindow`、`maxTokens` 与 `defaultMode` 在下载或导入模型时生效。已有条目保留 `models.json` 中记录的值；之后修改配置只影响新安装的模型。1.2.1 的设置页只提供逐模型的**模式**切换；如需不同的上下文/回复上限，请在下载前把配置设为目标值。
 
 ### 运行时探测顺序
 
@@ -318,13 +348,13 @@ dsh plugin --profile web add "C:\dev\dsh-local-models"
 - **默认本地推理。** 本地模型的请求从 DSH Host 发往插件启动的 `127.0.0.1` 上的 `llama-server` 进程；每次启动 router 都会生成新的随机 API Key。插件不开放其他监听端口。端口动态选择，Key 不会暴露给浏览器，也不会写入日志。
 - **图片同样留在本机。** 对视觉模型，图片附件通过 DSH 本机的附件服务读取、生成请求图，并只以 `image_url` data URL 发给回环地址的 `llama-server`。插件不上传或转发图片数据，也不会记录图片字节或提示词。
 - **无遥测、不转发到云端。** 插件不会把提示词、对话或模型文件发送给 Hugging Face、ModelScope、DeepSeek 或任何第三方。搜索关键词与仓库 ID 只会发往你选择的目录来源（「精选」搜索完全在本地）。本插件之外的 DSH 功能行为由 DSH 自身的设置决定。
-- **主动下载。** 只有在你点击相应操作后才会下载模型权重、视觉投影文件（`mmproj`）和 llama.cpp 运行时。本仓库与安装包都不包含权重、投影文件或 llama.cpp 二进制。
-- **校验与安全解压。** 精选文件按锁定的字节大小与 SHA-256 校验；运行时归档在解压前按固定清单校验；档案中出现绝对路径、`..`、盘符或越界链接都会被拒绝。重定向手动跟随并使用主机白名单，`Authorization` 只在同源请求中携带。
-- **不执行仓库代码。** 从模型仓库只会下载 `.gguf` 数据文件；model card、README、可执行文件等其他仓库内容永远不会被执行。
+- **主动下载。** 模型权重、视觉投影文件（`mmproj`）、llama.cpp 运行时与附加套件文件都不在本仓库或安装包中。模型与运行时只在你点击相应操作后才会下载。Qwen4 Strata 套件仅当 `<dataDir>/qwen4-8gb-strata/` 目录已存在时才会自动接入；全新安装且没有该目录时不会下载任何内容。
+- **校验与安全解压。** 精选文件按锁定的字节大小与 SHA-256 校验；附加套件文件按锁定的字节大小与 SHA-256 校验；运行时归档在解压前按固定清单校验；档案中出现绝对路径、`..`、盘符或越界链接都会被拒绝。重定向手动跟随并使用主机白名单，`Authorization` 只在同源请求中携带。
+- **不执行仓库代码。** 从模型仓库只会下载 `.gguf` 数据文件。附加的 Qwen4 Strata 套件还会从 GitHub `Niko1221/Strata` release 下载锁定的 Windows 引擎归档与安装包到套件目录；插件只存储并校验它们，绝不将其解压、执行、安装或加载。model card、README、可执行文件等其他仓库内容永远不会被执行。
 - **受控的设置 API。** 管理 API 注册在 DSH 自带的、需要鉴权的同源 Web 路由 `/dsh-local-models/api` 上；插件不新增任何未鉴权监听。
 - **本地导入归你所有。** 导入文件按绝对路径引用，绝不复制。对本地导入点「删除」只会移除登记记录；只有插件托管在 `models/<id>/` 下的文件才会被删除。
 - **Token 只发给一方。** `HF_TOKEN` / `MODELSCOPE_API_TOKEN` 只附加到发往对应配置 origin 的请求；重定向到其他主机时会丢弃。
-- **模型文件是不可信输入。** 恶意 GGUF（无论是主模型还是 `mmproj` 投影文件）都可能利用 llama.cpp 的解析漏洞；两类文件都会传给 llama-server。请优先使用精选来源，保持锁定运行时的更新，并只加载你信任的发布者的模型。
+- **模型文件是不可信输入。** 恶意 GGUF（无论是主模型还是 `mmproj` 投影文件）都可能利用 llama.cpp 的解析漏洞；两类文件都会传给 llama-server。请优先使用精选来源，保持锁定运行时的更新，并只加载你信任的发布者的模型。套件里的 GGUF 文件只被下载和校验，不会被本插件加载；套件中的引擎归档与安装包是不执行的第三方二进制文件，SHA-256 锁定只能证明字节与上游一致。
 
 如需报告安全漏洞，请阅读 [SECURITY.md](SECURITY.md)，通过 GitHub Security Advisories 私下报告——请不要公开提交可能影响其他用户的漏洞 Issue。
 
@@ -373,18 +403,19 @@ config:
 
 - **仅支持 DSH 0.3.0-rc.3。** 插件依赖该版本的 `llm`、`webServer`、`configEditor` 与客户端 slot API；其他 DSH 版本未经验证。
 - **已有会话上的压缩。** 默认 DSH Desktop 组合（preset 内嵌 `compaction-basic`）会跳过自动策略桥；把已有的大对话切换到小上下文本地模型可能报 `MODEL_SWITCH_COMPACTION_FAILED`。请用本地模型新开会话，或按[压缩兼容](#压缩兼容)中的说明手动添加策略。
-- **平台覆盖。** 只有 Windows 11 x64 + NVIDIA RTX 4060 8 GB 做过端到端验证。macOS/Linux 的运行时安装器有单元测试，并验证过真实 macOS 归档解压，但没有对应系统的真实端到端会话。一键安装只覆盖 Windows x64、Linux x64 与 macOS arm64/x64；其他目标需要 `runtime.executable`。只提供锁定的 Vulkan/CPU（以及 macOS 启用 Metal）构建，不包含 CUDA 资源。
+- **平台覆盖。** 只有 Windows 11 x64 + NVIDIA RTX 4060 8 GB 做过端到端验证。macOS/Linux 的运行时安装器有单元测试，并验证过真实 macOS 归档解压，但没有对应系统的真实端到端会话。一键安装只覆盖 Windows x64、Linux x64 与 macOS arm64/x64；其他目标需要 `runtime.executable`。只提供锁定的 Vulkan/CPU（以及 macOS 启用 Metal）构建，运行时安装器不包含 CUDA 资源；附加的 Strata 套件包含 Windows CUDA 13 引擎/安装包，但插件不安装、不运行它。
 - **视觉范围。** 图片输入只适用于 llama.cpp 支持的 GGUF 视觉模型，并且必须配有兼容的 `mmproj`；插件不会预先验证架构兼容性，缺失或不匹配的投影文件会导致加载失败（会给出诊断信息）。不支持视频/音频输入、图片编辑/生成、训练或微调、第三方运行时。每个变体只自动选择一个投影文件，界面不提供手动更换。`mmproj` 不能单独当作语言模型加载。
 - **视觉内存与上下文。** 视觉请求必须把图像 token 与对话一起放进上下文窗口；显存/内存随主模型 + 投影文件 + 上下文增长。已验证的 SmolVLM-256M 组合约为 393 MiB 显存，但这并非通用上限。
 - **视觉验证只覆盖部分模型。** 真实识图仅在 b12823 上用 `SmolVLM-256M-Instruct-Q8_0.gguf` + `mmproj-SmolVLM-256M-Instruct-Q8_0.gguf` 验证过。`Qwen2.5-VL-3B-Instruct` 已在两个源上以相同格式锁定，但本轮没有做真机识图验证。视觉模型的工具调用/标准模式表现取决于模型模板与 llama.cpp。
 - **来源标识基于规则，不是认证。** 「原厂官方 / 第三方社区」徽标和原厂 chip 来自插件内置的厂商与官方账号注册表，以及名称/repoId 模式。新的或未知的原厂识别不到（`modelVendor` 留空、发布者为 `community`）；「原厂官方」也只表示“该 owner 在我们针对该品牌的名单里”，不是质量、安全或许可审查。`community` 不代表恶意或质量差。旧的 `vendor` 字段在 wire 上仍被接受（精选：品牌提示；在线：上传者），但它不是可靠来源字段。
 - **最小显存提示只是下界。** `sizeBytes + max(sizeBytes × 0.15, 768 MiB)` 按文件大小（含配对 `mmproj`）估算，并只与报告到的显存或总内存比较；它没有考虑配置的上下文窗口、KV 缓存、图像 token、GPU offload/后端、驱动与其他进程，实际占用可能更高，“放得下”不是保证，也从不会阻止下载或启动。
-- **仅公开仓库。** 1.2.0 无法下载受限（gated）或私有模型；请自行下载后导入文件。
+- **仅公开仓库。** 1.2.1 无法下载受限（gated）或私有模型；请自行下载后导入文件。
 - **没有逐模型的上下文编辑器。** `contextWindow` / `maxTokens` 在安装或导入时按配置固定（导入时若读取到原生 GGUF 上下文会取较小值）。UI 中每个模型只能切换对话模式。
 - **不启用模型侧思考。** 生成的预设为每个 router 模型设置 `reasoning-budget = 0`，推理模型不会获得思考预算；如果某个构建仍然输出 reasoning 块，适配器仍会解析。
 - **工具调用取决于模型。** 标准模式会发送 DSH 工具，但小模型可能忽略或误用；轻聊模式从不发送工具。
-- **下载器限制。** 同时只下载一个任务；断点续传取决于源站是否支持 HTTP Range；大模型需要 `dataDir` 有足够空间；测试网络下 HF 直连不稳定而 ModelScope 可用（精选下载会自动回退）。直链一次只下载一个文件，不能附带 `mmproj`；视觉模型请使用仓库下载或本机导入。
-- **无自动更新 / 未发布到 npm。** 1.2.0 以 GitHub Release 归档包分发、本地安装；更新需重新安装。本版本未对设置页做逐像素的视觉验收（逻辑与文案测试覆盖）。
+- **下载器限制。** 模型下载之间一次只跑一个任务；一个附加套件可与一个模型下载同时进行，因此最多 2 个并发传输。断点续传取决于源站是否支持 HTTP Range；大模型需要 `dataDir` 有足够空间；测试网络下 HF 直连不稳定而 ModelScope 可用（精选下载会自动回退；套件预设 URL 固定）。直链一次只下载一个文件，不能附带 `mmproj`；视觉模型请使用仓库下载或本机导入。
+- **附加下载套件限制。** Qwen4 Strata 8GB 是唯一的套件预设；只有当它的目录在启动时已存在才会接入，没有单独的「添加套件」按钮，也永远不会成为模型。插件不解压、不安装、不运行 Strata 或 Qwen4；8 GB 显存 / 32 GB 内存 / NVMe / Strata 0.1.74 是上游的基准条件，不是对 15 GB 内存机器的声明。引擎/安装包是不执行的第三方二进制文件。详见[附加下载套件](#附加下载套件)。
+- **无自动更新 / 未发布到 npm。** 1.2.1 以 GitHub Release 归档包分发、本地安装；更新需重新安装。本版本未对设置页做逐像素的视觉验收（逻辑与文案测试覆盖）。
 - **运行时锁定版本。** 托管运行时固定为 llama.cpp b13146，不保证兼容未来的 router API 变更；自定义构建请使用 `runtime.executable`。
 
 ## 数据目录
@@ -396,7 +427,11 @@ config:
 ├─ models.json                  # 已安装模型登记表（来源、许可、文件路径、上下文、模式等）
 ├─ models/<modelId>/<files>     # 插件托管的下载模型；每个模型一个目录
 ├─ downloads/downloads.json     # 持久化的下载队列与任务状态
-├─ partial/<taskId>/<n>.part    # 可续传的临时文件；成功/取消后移除
+├─ downloads/bundles.json       # 一次性套件接入标记 { version: 1, adopted: [...] }
+├─ partial/<taskId>/<n>.part    # 模型任务的可续传临时文件；成功/取消后移除
+├─ qwen4-8gb-strata/            # 可选的附加下载套件（只下载；永远不会成为模型）
+│  ├─ engine/…                  # Strata Windows CUDA 13 引擎归档 + 安装包（不解压）
+│  └─ models/…                  # UD-IQ4_XS 分片、MTP Q8_0 头与 mmproj-F16
 ├─ runtime/llama-b13146/        # 安装的锁定 llama.cpp 运行时 + .dsh-runtime.json 标记
 ├─ runtime/models.ini           # 生成的 llama-server 预设（变更时重建，释放时移除）
 ├─ logs/plugin.log              # 插件启动与生命周期诊断
@@ -407,6 +442,7 @@ config:
 - 托管下载的模型放在 `models/<modelId>/`；主文件、分片与配对的 `mmproj` 都记录在 `models.json` 中（带 `role` 与 `inputModalities`）。视觉模型的 `sizeBytes` 为全部文件之和。
 - 从本机路径导入的模型留在你放置的位置，只记录绝对路径，不复制字节；点「删除」**不会**删除原文件。
 - `downloads/downloads.json` 位于 `downloads/` 子目录中，不在数据目录根部。重启后，进行中的任务会变为**已暂停**；点击「继续」会根据 `.part` 文件用 HTTP Range 接着下载。
+- 附加套件文件位于 `<dataDir>/qwen4-8gb-strata/`，在 `models/` 之外，也不会记录到 `models.json`。仅当该目录在启动时已存在，任务才会一次性接入；标记文件是 `downloads/bundles.json`。完成、取消与移除都会保留已下载文件（取消只删除未完成文件）。要释放空间请自行删除该目录；插件从不解压引擎归档，也不运行安装包。
 - 在 DSH 中移除插件不会删除数据目录。要彻底清理，请先卸载插件，再手动删除数据目录（会删除所有已下载模型与运行时）。
 
 Host 内部的模块划分、流程与 API 见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
@@ -435,7 +471,7 @@ npm run verify    # 包与发布前自检
 本地模型不需要 API Key。下载模型和（如果本机没有）llama.cpp 运行时需要联网；之后对话完全在本机进行。只有使用 Hugging Face / ModelScope 在线来源搜索时才需要网络。
 
 **支持 Ollama、LM Studio 或 node-llama-cpp 吗？**
-不支持。1.2.0 只驱动 llama.cpp 的 `llama-server`（由插件安装，或你自行指定），并使用它的 router API。不支持进程内推理或其他运行时。
+不支持。1.2.1 只驱动 llama.cpp 的 `llama-server`（由插件安装，或你自行指定），并使用它的 router API。不支持进程内推理或其他运行时。附加的 Strata 套件只被下载，不会通过本插件运行。
 
 **哪些 llama-server 构建可用？**
 任何支持 `--models-preset` 以及 `/models/load`、`/models/unload` router 端点的构建。b12823 已用于真实加载/对话；b13146 已安装并通过 `--version` 验证。缺少 router API 的旧版本可能被探测到，但无法用于启动模型。
@@ -444,7 +480,7 @@ npm run verify    # 包与发布前自检
 DSH 的 `compaction-basic` 默认保留 65536 token 的 headroom，小上下文本地模型放不下。只有当 profile 中存在顶层、活跃且 DSH 配置编辑器可寻址的 `compaction-basic` 行时，插件才能写入有效的逐模型策略；DSH Desktop 0.3.0-rc.3 把压缩嵌在 agent preset 里，因此那里会安全跳过自动策略桥。**请用本地模型新开会话**（或按[压缩兼容](#压缩兼容)手动添加 `modelPolicies`）。
 
 **模型文件在哪？卸载插件会删掉它们吗？**
-全部在 `$DSH_HOME/local-models`（或 `dataDir`）下；导入的模型留在原位置。卸载插件不会删除该数据目录。
+全部在 `$DSH_HOME/local-models`（或 `dataDir`）下；导入的模型留在原位置，可选的附加套件位于 `<dataDir>/qwen4-8gb-strata/`。卸载插件不会删除该数据目录。
 
 **Hugging Face 搜索或下载失败怎么办？**
 本次发布测试的网络下直连 huggingface.co 不稳定，而 ModelScope 可用。请把来源切换为 **ModelScope**，或设置 `HF_ENDPOINT` 指向兼容镜像后重启 DSH。精选模型在主来源失败时会自动尝试另一个锁定来源；设置 `DSH_LOCAL_MODELS_PREFER_SOURCE=modelscope` 可让 ModelScope 优先。
@@ -452,8 +488,11 @@ DSH 的 `compaction-basic` 默认保留 65536 token 的 headroom，小上下文�
 **可以使用视觉模型（mmproj）或图片输入吗？**
 可以，前提是 llama.cpp 支持的 GGUF 视觉模型并配有兼容的 `mmproj` 投影文件——例如精选的 `SmolVLM-256M-Instruct` 或 `Qwen2.5-VL-3B-Instruct`（目前真实识图验证只覆盖 SmolVLM）。用仓库下载（插件会自动配对投影文件），或在 **添加模型 → 导入本机文件** 中同时填写主模型路径与视觉投影文件路径；直链下载只支持单文件，不能附带投影文件。模型会声明 `inputModalities: ['text', 'image']`，并可在 DSH 中接收图片附件。不支持视频/音频输入、图片生成或编辑、训练。缺失或不匹配的投影文件会以明确的诊断信息加载失败。
 
-**升级到 1.2.0 需要重新下载已有模型吗？**
-不需要。已有模型及其元数据继续有效；没有配对 `mmproj` 的模型仍然是纯文字模型（`inputModalities` 缺省为 `['text']`）。想要图片输入，请从模型库下载视觉量化，或带上投影文件在本机导入。
+**升级后需要重新下载已有模型吗？**
+不需要。已有模型及其元数据继续有效；没有配对 `mmproj` 的模型仍然是纯文字模型（`inputModalities` 缺省为 `['text']`）。想要图片输入，请从模型库下载视觉量化，或带上投影文件在本机导入。升级到 1.2.1 不会新增模型，也不会改变已有模型；已存在的 `qwen4-8gb-strata/` 目录会作为单独的下载任务一次性接入。
+
+**`Qwen4-35B-A3B · Strata 8GB 套件` 任务是什么？会安装模型或运行 Qwen4 吗？**
+它是附加下载套件任务，不是模型。如果启动时 `<dataDir>/qwen4-8gb-strata/` 已存在，插件会一次性接入它，把社区 wiseaser 8 GB 路线的 6 个锁定文件（35,580,272,742 字节）下载并校验到该目录。它不会进入 `models.json` 或模型选择器；插件也不会解压 Strata 引擎、运行安装包、转换 GGUF trunk/pack，或通过 `llama-server` 加载 Qwen4。基准使用 8 GB 显存 + 32 GB 内存 + NVMe + Strata 0.1.74；本插件不声称该套件能在 15 GB 内存机器上运行。详见[附加下载套件](#附加下载套件)。
 
 **为什么同一个模型有这么多发布者？哪些才是官方？**
 模型原厂通常只发布全精度权重，实际运行的 GGUF 常由第三方团队、转换组织、实验室或个人转换。因此模型库区分**发布者**（仓库 owner）与**模型原厂**，只有 owner 是该原厂已知官方账号时才标**原厂官方**，其余一律**第三方/社区**。`Qwen4-35B-A3B` 的搜索结果来自 `unsloth`、`ggml-org` 或个人账号，原厂是 Qwen 但徽标是第三方——只有 `Qwen/...` 才是官方。精选条目中只有 `Qwen/Qwen3-8B-GGUF` 与 `Qwen/Qwen2.5-0.5B-Instruct-GGUF` 为官方。该徽标基于规则，不是质量或安全认证；详见[如何看原厂、官方与第三方/社区上传](#如何看原厂官方与第三方社区上传)。
@@ -462,13 +501,13 @@ DSH 的 `compaction-basic` 默认保留 65536 token 的 headroom，小上下文�
 这是按文件大小算出的下界估算：`文件大小 + max(文件大小 × 15%, 768 MiB)`，即权重加缓存/计算余量；检测到独立显存时与显存比较，否则与系统总内存比较。结果卡只在估算超出本机时警示；详情和每个量化行都会显示 chip。它不是实测值：上下文窗口、KV 缓存、图像 token、GPU 层数与驱动都会让真实占用更高，所以估算“放得下”不是保证。该提示不会禁用或改变任何下载/运行操作。
 
 **为什么受限（gated）模型不能下载？**
-1.2.0 只支持下载公开仓库。请在模型页面接受许可并自行下载文件，再用 **添加模型 → 导入本机文件** 导入 `.gguf`。
+1.2.1 只支持下载公开仓库。请在模型页面接受许可并自行下载文件，再用 **添加模型 → 导入本机文件** 导入 `.gguf`。
 
 **可以修改已安装模型的上下文窗口吗？**
-上下文窗口在安装模型时写入（下载使用 `config.contextWindow`，默认 8192；导入时若读取到 GGUF 头中的原生上下文，则取较小值）。请在下载前修改配置，或在 DSH 停止时直接修改 `models.json` 中记录的值。UI 提供逐模型的**模式**切换；1.2.0 没有逐模型的上下文编辑器。
+上下文窗口在安装模型时写入（下载使用 `config.contextWindow`，默认 8192；导入时若读取到 GGUF 头中的原生上下文，则取较小值）。请在下载前修改配置，或在 DSH 停止时直接修改 `models.json` 中记录的值。UI 提供逐模型的**模式**切换；1.2.1 没有逐模型的上下文编辑器。
 
 **刚下载的模型为什么在模型选择器里看不到？**
-已安装模型会通过 DSH 的 `llm/models-updated` 事件通知刷新，选择器应自动更新。如果看起来没有刷新，请重新打开选择器或重启 DSH。同时确认「插件」页面中该 bundle 已启用、`local-models` 行正在运行。
+已安装模型会通过 DSH 的 `llm/models-updated` 事件通知刷新，选择器应自动更新。如果看起来没有刷新，请重新打开选择器或重启 DSH。同时确认「插件」页面中该 bundle 已启用、`local-models` 行正在运行。附加下载套件不是模型，永远不会出现在选择器里——只有完成下载或导入的模型才会。
 
 **模型会一直占着显存吗？**
 不会。router 是按需启动的，`maxLoadedModels` 默认是 1；点击「关闭」会卸载模型并释放显存。插件释放时会清理 router 进程，停止/重启 DSH 也会回收整棵进程树。
@@ -478,10 +517,10 @@ DSH 的 `compaction-basic` 默认保留 65536 token 的 headroom，小上下文�
 
 ## 非官方声明与许可
 
-`dsh-local-models` 是独立的社区项目，与 DeepSeek、Hugging Face、ModelScope、llama.cpp 项目及任何模型发布方均**无隶属、背书或支持关系**。模型家族与服务名称仅用于标识。
+`dsh-local-models` 是独立的社区项目，与 DeepSeek、Hugging Face、ModelScope、llama.cpp 项目、Unsloth、wiseaser、Strata 项目及任何模型发布方均**无隶属、背书或支持关系**。模型家族与服务名称仅用于标识。
 
 - 插件源码采用 **MIT 许可**——见 [LICENSE](LICENSE)。
-- 本仓库与安装包**不包含任何模型权重**。权重与 llama.cpp 运行时均从原始来源按其自身许可证与条款下载；见 [NOTICE](NOTICE) 以及每个模型显示的许可链接。
+- 本仓库与安装包**不包含任何模型权重**。权重、llama.cpp 运行时以及可选的附加套件文件均从原始来源按其自身许可证与条款下载；见 [NOTICE](NOTICE) 以及每个模型显示的许可链接。
 - llama.cpp 采用 MIT 许可；`fflate` 采用 MIT 许可。依赖的完整声明见 [NOTICE](NOTICE)。
 
 使用本项目时，请自行遵守所下载模型的许可证、使用条款，以及获取模型所使用服务的条款。
