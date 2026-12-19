@@ -3,7 +3,7 @@
 ## Supported versions
 
 Security fixes are provided for the latest published `1.x` release of
-`dsh-local-models` (currently `1.2.1`), targeting DeepSeek Harness
+`dsh-local-models` (currently `1.2.2`), targeting DeepSeek Harness
 `0.3.0-rc.3`.
 
 ## Reporting a vulnerability
@@ -64,7 +64,10 @@ files in a report.
 - Optional `HF_TOKEN` / `MODELSCOPE_API_TOKEN` values are sent only to the
   matching configured origin and are not forwarded across redirects. Catalog
   and download clients validate URLs and restrict auth headers to first-party
-  origins.
+  origins. The Hugging Face origin is the plugin's `hfEndpoint` setting, else
+  `HF_ENDPOINT`, else `https://huggingface.co`; pointing it at a mirror also
+  points the optional Hugging Face token at that mirror, so only use a mirror
+  you trust.
 - Local imports (a `.gguf` main model and, optionally, its `mmproj` projector)
   are registered by absolute path and are never copied or deleted by the
   plugin. Only files below the managed `models/<id>/` directory are deleted.
@@ -101,15 +104,19 @@ files in a report.
   are derived at read time from `source`/`repoId` and are not persisted. Always
   verify the repository, license and checksums yourself.
 - The **minimum-memory estimate** shown in the library is a lower bound derived
-  only from file size (`sizeBytes + max(15%, 768 MiB)`). It is not a measurement
-  or a compatibility/safety guarantee and never blocks a download or start;
-  real usage depends on context window, backend, drivers and other processes.
+  only from a model-scope file size (`sizeBytes + max(15%, 768 MiB)`): a curated
+  recommended variant or one quantization row. Online search/detail sizes are
+  repository totals (`sizeScope: 'repo'`) and are labelled **Repo total**; they
+  never feed a fit warning. Qwen4 Engram rows use informational **Full load**
+  wording, not a minimum-VRAM requirement. It is not a measurement or a
+  compatibility/safety guarantee and never blocks a download or start; real
+  usage depends on context window, backend, drivers and other processes.
 - The plugin pins llama.cpp release `b13146`; mirrors can serve the bytes but
   cannot change them undetected because the SHA-256 is verified before use.
   GitHub Releases is a network dependency for first-time runtime installation.
 - Model licenses vary. Downloading a model does not grant rights beyond its
   license; check the license link shown before downloading. Gated or private
-  repositories are not supported for download in 1.2.1.
+  repositories are not supported for download in 1.2.2.
 - The optional compaction compatibility bridge edits DSH's `compaction-basic`
   configuration only for this plugin's provider, and only when a top-level,
   active row is addressable; other provider policies and other settings are

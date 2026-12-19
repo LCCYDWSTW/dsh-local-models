@@ -3,6 +3,126 @@
 All notable changes to `dsh-local-models` are documented here. Versions follow
 [Semantic Versioning](https://semver.org/); the release tag is `v<version>`.
 
+## 1.2.2 — 2026-12-19
+
+Corrects the online size and minimum-memory hints after a Qwen4 search card
+showed “minimum VRAM ~1 TB”. Online search/detail sizes are whole-repository
+totals; they are now labelled as such and never fed into the single-variant
+fit estimate. Qwen4 Engram rows now show an informational full-load figure
+instead of a minimum-VRAM warning. This release also ships the opt-in
+`hfEndpoint` setting and fixes the Hugging Face size fallback.
+
+### Added
+
+- **`hfEndpoint` configuration** — `Config.hfEndpoint: string` (default `''`)
+  sets the Hugging Face origin for live search, details and download URLs, so
+  a mirror such as `https://hf-mirror.com` can be used when `huggingface.co`
+  is unreachable. Resolution is plugin config `hfEndpoint` → `HF_ENDPOINT`
+  environment variable → `https://huggingface.co`; `index.ts` passes a
+  non-empty value into `CatalogService`, which also builds the first-party
+  Hugging Face auth origin from it. The default row and a comment are in
+  `cordis.patch.yml`; no secret is stored. (Committed as `4eb303d` after
+  1.2.1 and first shipped here.)
+
+### Fixed
+
+- **Correction: the old Qwen4 “1 TB VRAM” warning was a size-scope misuse,
+  not a real requirement.** 1.2.0 fed the online repository-total `sizeBytes`
+  (932.9 GB for the reported ModelScope Qwen4-35B-A3B repository; another
+  observed card showed 315.8 GB, and the observed search results ranged from
+  about 38 to 932.9 GB) into the single-variant formula, producing a bogus
+  “minimum VRAM ~1 TB” warning. Those numbers are aggregates across all
+  quantizations/files, not one loadable file, and no such VRAM requirement
+  is claimed for the 1 TB / 315.8 GB figures.
+- **Explicit size scope on `CatalogModel`** — new
+  `sizeScope?: 'model' | 'repo'`. `'model'` is one model variant (curated:
+  the recommended quantization); `'repo'` is the whole-repository aggregate
+  reported by online search/detail. `curatedModel` sets
+  `sizeBytes = recommended.sizeBytes` with `sizeScope: 'model'`. HF
+  `mapHfSearchItem` / `hfModelFromDetail` (detail reuses the mapping) set
+  `sizeBytes = raw.gguf.totalFileSize` with `sizeScope: 'repo'`. ModelScope
+  `mapMsSearchItem` / `msModelFromDetail` set `sizeBytes = raw.file_size` with
+  `sizeScope: 'repo'`.
+- **Hugging Face parameter-count fallback removed** — `raw.gguf.total` is a
+  parameter count, not bytes. It is no longer used as a size; when only
+  `gguf.total` is present, no size is shown.
+- **No fit estimate from repository totals** — client
+  `isRepoAggregateSize()` treats `sizeScope: 'repo'`, or a missing scope on
+  `huggingface`/`modelscope` (older payloads), as an aggregate. `ResultCard`
+  and `DetailHeader` compute no fit chip or note from aggregate sizes or
+  from Engram-offload models. Online cards/details label the size
+  **仓库合计 / Repo total** with the `catalog.detail.repoSize` tooltip
+  (whole-repository total across all quantizations/files, not one
+  quantization). Curated cards/details still use the model-scope
+  recommended-variant size and warn when it exceeds the machine. The scope
+  helper is in `src/client/pure.ts`; locale keys are
+  `catalog.detail.repoSizeShort` / `catalog.detail.repoSize`.
+- **Qwen4 Engram hints use full-load wording** — `isOffloadMoEModel()`
+  detects ultra-sparse MoE (`qwen4` plus `a3b`/`35b`/`engram` in
+  name/repoId/family, e.g. `Qwen4-35B-A3B`,
+  `huihui-ai/Qwen4-35B-A3B-abliterated`). For those models `QuantList` labels
+  the same size-plus-margin calculation **全量载入约 X 显存/内存** /
+  **Full load ~X VRAM/RAM** in informational, non-warning style (no alert
+  icon) instead of “最小显存约 X”. The detail view shows
+  `catalog.fit.offloadHint`: it is a full-load estimate only; ultra-sparse
+  MoE/Engram can tier experts/embeddings to RAM/SSD (community benchmark:
+  8 GB VRAM + 32 GB RAM + NVMe + Strata 0.1.74), so it is not a minimum VRAM
+  requirement, and the plugin’s default `llama-server` does not enable such
+  offload. `QuantList` receives `offloadHint` from both `CatalogView` and
+  `AddView`; it defaults to `false`.
+- **Per-quantization rows remain authoritative** — online Qwen4 per-quant
+  numbers come only from the repository detail list; for example a Q4_K_M
+  row of about 31.2 GiB shows a ~35.9 GiB full-load chip, labelled as full
+  load and not as a minimum VRAM requirement. Ordinary curated and
+  per-quantization estimates keep `sizeBytes + max(15%, 768 MiB)` against
+  VRAM (or RAM when no VRAM is reported). No 1 TB requirement is claimed,
+  and none of this claims the 15 GB-RAM test machine can run the 35B model.
+
+### Changed
+
+- **Documentation** — both READMEs rewrite the minimum-memory/size-scope
+  guidance, the Qwen4 examples and the FAQ; architecture, development,
+  security, contribution guide, templates and release examples describe
+  1.2.2. The 1.2.1 and earlier changelog entries and their historical counts
+  are left unchanged.
+
+### Verified
+
+- **Tests — 179 total** (177 before + 2 new in 1.2.2):
+  `tests/catalog-parse.test.ts` has 19 tests, including
+  `online size is a repository aggregate; parameter counts never become byte sizes`;
+  `tests/client.test.mjs` has 28 (was 27), including
+  `repository totals never drive fit warnings; Qwen4 Engram hints use full-load wording`;
+  `tests/provenance.test.ts` remains 7 and `tests/downloads.test.ts` 18.
+- **Full local run** (real text runtime with `DSH_LOCAL_MODELS_TEST_GGUF` set;
+  vision fixture absent because the old SmolVLM model had been removed from
+  the test machine): **178 passed + 1 skipped, 0 failed** — the skipped test
+  is the real vision integration.
+- **CI-equivalent run** (no optional test models/fixtures): **177 passed +
+  2 skipped** (the text and vision runtime integration tests skip). This is
+  the expected CI result; the text+vision run was not repeated after the
+  vision fixture was removed, so 179/179 locally is not claimed.
+- `npm run verify` passes after the documentation update.
+- The 1.2.1 bundle/adoption, runtime, provenance and vision verification
+  claims in the entries below remain historical records; this release changed
+  no runtime, download, bundle or provider behaviour.
+
+### Limitations
+
+- **Memory hints are still only lower bounds**, and now only model-scope sizes
+  (curated recommended variant or one quantization row) feed them. They
+  ignore context window, KV-cache growth, image tokens, GPU layers/backend,
+  drivers and other processes. Engram/offload full-load figures are
+  informational, not a minimum, and the default `llama-server` does not
+  enable tiered offload. Nothing is blocked or changed by a hint.
+- **Repository totals are not variant sizes.** Use the detail list for
+  per-quantization sizes; a search-card “Repo total” cannot tell you whether
+  one variant fits. `isOffloadMoEModel()` is a name-based rule set
+  (`qwen4` + `a3b`/`35b`/`engram`), not a general offload-capability test.
+- **Vision fixture not re-run** — the real vision integration test was
+  skipped in the 1.2.2 local run because the SmolVLM fixture was absent; the
+  1.2.1 vision verification remains the latest real-vision evidence.
+
 ## 1.2.1 — 2026-12-19
 
 An optional attached asset-bundle download task for the community
