@@ -19,6 +19,8 @@ export interface Config {
   provider: string
   providerName: string
   dataDir: string
+  /** Hugging Face origin for search/detail/download. Empty uses HF_ENDPOINT or huggingface.co. */
+  hfEndpoint: string
   contextWindow: number
   maxTokens: number
   defaultMode: ModelMode
@@ -47,6 +49,8 @@ export const ConfigSchema: z<Config> = z.object({
     .description('Provider group name shown in the native model selector.'),
   dataDir: z.string().default('')
     .description('Data directory for models and the runtime. Empty means $DSH_HOME/local-models.'),
+  hfEndpoint: z.string().default('')
+    .description('Hugging Face origin used for search, details and downloads (for example https://hf-mirror.com). Empty falls back to HF_ENDPOINT, then https://huggingface.co.'),
   contextWindow: z.number().min(512).max(1048576).default(8192)
     .description('Default context window for installed local models.'),
   maxTokens: z.number().min(1).max(131072).default(1024)
@@ -86,6 +90,7 @@ export function resolveConfig(config: Partial<Config> | undefined): ResolvedConf
     provider: (raw.provider ?? PROVIDER_ID).trim() || PROVIDER_ID,
     providerName: (raw.providerName ?? '本地模型').trim() || '本地模型',
     dataDir,
+    hfEndpoint: (raw.hfEndpoint ?? '').trim() || (process.env.HF_ENDPOINT ?? '').trim(),
     resolvedDataDir: path.resolve(dataDir),
     dshHome: home,
     contextWindow: raw.contextWindow ?? 8192,
@@ -96,4 +101,3 @@ export function resolveConfig(config: Partial<Config> | undefined): ResolvedConf
     runtime,
   }
 }
-

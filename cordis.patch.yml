@@ -9,6 +9,9 @@
         # Empty means $DSH_HOME/local-models. Models and the runtime live
         # outside the plugin package so upgrades never delete them.
         dataDir: ''
+        # Hugging Face origin for search, details and downloads. Empty uses
+        # HF_ENDPOINT, then https://huggingface.co. Example: https://hf-mirror.com
+        hfEndpoint: ''
         contextWindow: 8192
         maxTokens: 1024
         defaultMode: light
@@ -19,4 +22,3 @@
           extraArgs: []
           startupTimeoutSeconds: 120
           memoryMarginMiB: 512
-

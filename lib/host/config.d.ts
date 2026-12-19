@@ -11,6 +11,8 @@ export interface Config {
     provider: string;
     providerName: string;
     dataDir: string;
+    /** Hugging Face origin for search/detail/download. Empty uses HF_ENDPOINT or huggingface.co. */
+    hfEndpoint: string;
     contextWindow: number;
     maxTokens: number;
     defaultMode: ModelMode;

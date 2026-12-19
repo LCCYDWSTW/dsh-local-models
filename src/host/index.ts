@@ -111,7 +111,7 @@ export async function apply(rawCtx: Context, rawConfig: LocalModelsConfig): Prom
   )
 
   const runtime = createRuntimeManager({ config, store, logger: log })
-  const catalog = new CatalogService({ logger: log })
+  const catalog = new CatalogService({ logger: log, ...(config.hfEndpoint ? { hfEndpoint: config.hfEndpoint } : {}) })
   const installer = new RuntimeInstaller({ store, log })
 
   const runCompactionSync = (attempt = 0): void => {
