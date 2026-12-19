@@ -23,7 +23,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to build, e.g. v1.2.2 (must match package.json after the leading v)'
+        description: 'Release tag to build, e.g. v1.3.0 (must match package.json after the leading v)'
         required: true
         type: string
 

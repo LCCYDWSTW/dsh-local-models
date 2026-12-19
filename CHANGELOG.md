@@ -3,6 +3,208 @@
 All notable changes to `dsh-local-models` are documented here. Versions follow
 [Semantic Versioning](https://semver.org/); the release tag is `v<version>`.
 
+## 1.3.0 — 2026-12-20
+
+Custom model organization, a thinking-effort selector for Qwen4, a Qwen4-only
+low-memory runtime preset, and a standard-mode context guard. Installed models
+can now be grouped into user-defined categories, renamed, hidden from the
+native selector and given a default Qwen4 thinking level; category chips and
+the selector-visibility checkbox sit directly on each installed card, and
+completed download records collapse behind a summary. Standard mode now
+requires at least 32K context, so 8K/4K models can no longer be set to it.
+
+### Added
+
+- **Custom model organization** — new optional persisted `InstalledModel`
+  fields: `category?: string`, `showInSelector?: boolean` and
+  `reasoningDefault?: ReasoningLevel` (`'off' | 'low' | 'medium' | 'high'`).
+  `models.json` also stores a top-level `categories: string[]` in display
+  order; legacy files without it hydrate to `[]` (no categories are
+  pre-created). Category names are trimmed, 1–32 characters, unique
+  (case-insensitively) and reject the reserved `未分类` / `uncategorized` /
+  `ungrouped`; display names are trimmed to 1–80 characters without control
+  characters. (Committed as `71e7d3d`; quick chips and visibility came in
+  `5a7863e`.)
+- **New Host API routes** — `POST /models/update` (`ModelUpdateRequest`:
+  `{ id, name?, category?, showInSelector?, reasoningDefault? }`) renames a
+  display name, sets/clears a category (`''`/`null` clears it), toggles
+  `showInSelector` and sets the Qwen4 default thinking level. `POST
+  /categories/action` (`CategoryActionRequest`) supports `create`, `rename`
+  and `delete`. Renaming a category moves every model assigned to it;
+  deleting a category unassigns its models (they stay installed and their
+  files are untouched); duplicate/reserved names are rejected. Unknown
+  categories return `CATEGORY_NOT_FOUND`, duplicates `CATEGORY_EXISTS`, an
+  unsupported effort `REASONING_UNSUPPORTED`. `LocalModelsState.categories`
+  is returned by `GET /state`.
+- **Native model selector** — `LocalModelsAdapter.listModels()` omits models
+  with `showInSelector === false`, sorts by the saved category order
+  (uncategorized last, then store order) and adds a DSH-native
+  `badge = { text: category, tone: 'neutral' }` beside the model name.
+  `resolveModel()` still resolves hidden models for existing sessions.
+- **Settings UI: grouped cards and category manager** — installed models are
+  grouped under category headers; **管理分类 / Manage categories** opens an
+  inline manager for create/rename/delete. The last UI commit (`5a7863e`)
+  added per-card one-click **category chips** (no `<select>` dropdown) and a
+  directly visible **在模型选择器中显示 / Show in model selector** checkbox.
+  The **整理 / Organize** panel now only holds display-name editing and, for
+  Qwen4, the default thinking level; the old category dropdown and the
+  hidden-in-organizer checkbox were removed. Hidden models stay installed
+  and the tab shows a hidden count.
+- **Collapsed download records** — active tasks are still shown at the top;
+  completed records collapse into an expandable `<details>` summary
+  (`已完成 N 条下载记录` / `N completed download records`). Removing a
+  record never deletes model files.
+- **Qwen4 thinking levels** — for models whose `supportsReasoning()` returns
+  true (currently only the Qwen4 family, matched by name/family),
+  `resolveModel()` advertises DSH's native reasoning selector through
+  `LlmResolvedModelInfo.reasoning`: efforts **关 / 低 / 中 / 高** (ids
+  `off` / `low` / `medium` / `high`), defaulting to the saved
+  `reasoningDefault` or `off`. `reasoningRequestFields()` in `history.ts`
+  adds the per-request OpenAI-compatible `reasoning_effort` field.
+  `QWEN4_SERVER_EFFORT` maps 关→`none`, 低→`low`, 中→`high`, 高→`xhigh`
+  because Qwen4's chat template rejects `medium` (HTTP 400) and accepts
+  `low` / `high` / `xhigh`. Verified against b13146 + Qwen4 UD-IQ2_XXS:
+  `none` produced no reasoning, `low`/`high` produced reasoning, and raw
+  `medium` returned HTTP 400. Qwen3-VL's current template reported
+  `supports_reasoning_effort=false` and no reasoning on `enable_thinking`;
+  it is deliberately not offered fake effort options.
+- **Qwen4 low-memory preset** — `buildModelsPreset()` now adds a
+  Qwen4-gated (`isQwen4Model()`) per-section policy: `load-mode = mmap`,
+  `lazy-mode = on`, `override-tensor = per_layer_token_embd=CPU`,
+  `n-gpu-layers = 99`, `n-cpu-moe = 41`, `moe-cache-mib = 2048`, `fit = on`,
+  `fit-target = 512`, `cache-type-k = q8_0`, `cache-type-v = q8_0`,
+  `parallel = 1`. Other models keep the default placement.
+- **Standard-mode context guard** — new shared
+  `MIN_STANDARD_MODE_CONTEXT = 32768` and `canUseStandardMode()` in
+  `src/shared/model-mode.ts`. A real DSH standard-mode request measured about
+  24,188 tokens (full prompt + tools) against an 8K-context Qwen3-VL and
+  failed with `CONTEXT_WINDOW_EXCEEDED`, so a model below 32K can never serve
+  standard mode. `POST /models/action` with `setMode: 'standard'` now rejects
+  such models with `STANDARD_MODE_CONTEXT_TOO_SMALL`; the UI disables the
+  **标准** button with the note `标准模式需 ≥32K 上下文` and a detailed
+  tooltip; legacy persisted `mode: 'standard'` records on small-context
+  models hydrate and auto-fallback to `light`, and newly added models are
+  normalized the same way.
+- **Actionable context-overflow text** — `withContextHelp()` in `adapter.ts`
+  appends a Chinese hint to `CONTEXT_WINDOW_EXCEEDED` failures on both the
+  HTTP and SSE error paths (mentions the model's `contextWindow`, starting a
+  new conversation or shortening content, and that standard mode needs at
+  least 32K).
+- **Shared modules** — `src/shared/reasoning.ts` (`REASONING_LEVELS`,
+  level names, `normalizeReasoningLevel`, `supportsReasoning`,
+  `reasoningLevelsFor`, `QWEN4_SERVER_EFFORT`) and
+  `src/shared/model-mode.ts` (`MIN_STANDARD_MODE_CONTEXT`,
+  `canUseStandardMode`) are used by both Host and client.
+- **Tests** — five new tests (179 → **184**): `tests/adapter-raw.test.ts`
+  (category ordering, hidden-model omission, badge, Qwen4 reasoning and
+  no-fake-options for Qwen3-VL/plain models), `tests/history.test.ts`
+  (`reasoning_effort` mapping), `tests/runtime-unit.test.ts` (Qwen4 preset
+  lines and per-model `reasoning-budget`), and two in `tests/store.test.ts`
+  (category/metadata persistence through rename/delete/reload; the 32K
+  standard-mode guard and legacy fallback).
+
+### Changed
+
+- **`reasoning-budget` is per model** — the generated preset no longer sets
+  a global `reasoning-budget = 0`. Each section now gets `-1` for
+  Qwen4/reasoning-capable models (thinking is driven per request through
+  DSH's selector) and `0` for all other models. Default effort is saved per
+  model and propagates through a model-catalog update; legacy records
+  default to `off`.
+- **`models.json` schema** — written as `{ version: 1, models, categories }`;
+  `hydrateModel()` also normalizes small-context `standard` mode to `light`
+  on load, add and update. Older files without `categories` or the new
+  metadata fields remain valid.
+- **Installed-card interaction** — the category select and the
+  hidden-in-organizer checkbox were replaced by the quick chips and the
+  always-visible show-in-selector checkbox (`5a7863e`); the organizer holds
+  only the display name and the Qwen4 default thinking level.
+- **Documentation** — both READMEs, architecture, development, security
+  policy and the new release notes describe 1.3.0 and its limits. Historical
+  1.2.2 and earlier changelog entries are left unchanged.
+
+### Fixed
+
+- **Standard mode is no longer offered on models that can never serve it** —
+  an 8K/4K-context model previously could be switched to `standard` and then
+  failed on the first request because the full prompt and tools alone are
+  about 24K tokens. The UI now disables the toggle, the API rejects it, and
+  legacy selections fall back to `light`.
+- **Qwen4's `medium` template level is no longer sent as-is** — raw
+  `reasoning_effort: "medium"` returned HTTP 400 from Qwen4's chat template;
+  the DSH **中** tier now maps to `high` so no selectable option errors.
+  **关** maps to `none`.
+- **No fake thinking options** — Qwen3-VL's template reported
+  `supports_reasoning_effort=false` and produced no reasoning when
+  `enable_thinking` was toggled; it (and all non-Qwen4 models) expose no
+  reasoning selector and keep `reasoning-budget = 0`.
+- **Over-length prompts explain what to do** — `CONTEXT_WINDOW_EXCEEDED`
+  responses (for example a long light-mode history) now carry the
+  `withContextHelp()` Chinese suffix in HTTP and SSE error paths.
+- **Legacy small-context `standard` records self-heal** — loading or
+  updating such a record normalizes its mode to `light`; adding a new model
+  as `standard` on a small context does the same.
+- **Completed download records no longer crowd the Installed tab** — they
+  collapse into a summary; removing a record still keeps model files.
+
+### Verified
+
+- **Tests — 184 total** (179 before + 5 new): **182 passed + 2 skipped,
+  0 failed**. Both skips are the opt-in real-runtime integration tests
+  (`tests/runtime.test.ts`, `tests/vision.test.ts`) because no test GGUF
+  environment is set after the local models were cleared/relocated. A
+  184/184 local run is not claimed. Per-file counts: `adapter-raw` 32
+  (+1), `history` 14 (+1), `runtime-unit` 17 (+1), `store` 5 (+2); the
+  client suite stays at 28 and its dictionary-completeness checks cover the
+  new locale keys. There was no pixel-level visual review of the new UI.
+- `npm run typecheck` passes. `npm run verify` passes (package preflight,
+  52 text files scanned, 0 warnings). `git diff --check` is clean.
+- **Qwen4 live run (author's machine)** — b13146, Vulkan, RTX 4060 Laptop
+  8 GB VRAM, 15.2 GB RAM, Qwen4-35B-A3B UD-IQ2_XXS (two shards, `mmproj`
+  excluded/text-only), 4096-token context, low-memory preset: loaded and
+  replied; about 33 s load directly and ~4.1 GiB VRAM; a short cold request
+  took ~48 s including load and a warm second short reply 1.1 s. Raw
+  `medium` returned HTTP 400; `none` produced no reasoning, `low`/`high`
+  produced reasoning. These are local observations, not a general guarantee.
+- **Qwen3.5 live smoke** — b13146, 8K context, with `mmproj`:
+  `Qwen3.5-9B` and `Qwen3.5-4B` (unsloth Q4_K_M) plus
+  `Huihui-Qwen3.5-9B-abliterated` and `Huihui-Qwen3.5-4B-abliterated`
+  (mradermacher Q4_K_M) all loaded and replied `在`; loads were about
+  46 s / 10 s / 39 s / 9 s. They were installed locally via the plugin and
+  are not bundled; this was light-chat smoke only.
+- **Unchanged Strata kit** — the attached Qwen4-35B-A3B Strata 8GB preset is
+  unchanged and still download-only. The 30 GB UD-IQ4_XS kit was not runnable
+  on the author's machine, and the Strata engine/installer were not run.
+
+### Limitations
+
+- **Standard mode requires ≥32K context.** It is disabled for 8K/4K models
+  and rejected by the API; `defaultMode: standard` is normalized to `light`
+  for models below 32K. Existing small-context `standard` records become
+  `light` on load.
+- **Thinking options are Qwen4-only.** Qwen3-VL and other models expose no
+  effort selector; reasoning chunks are still parsed if a build emits them.
+  Qwen4's **中** maps to the template's `high` because `medium` is rejected.
+- **Qwen4 needs a Qwen4-capable runtime.** b13146 works; older builds such as
+  b12823 fail with `unknown pre-tokenizer type: 'qwen4'`. The plugin does
+  not auto-download Qwen4 or auto-select a runtime for it; Qwen4 remains a
+  user-installed model. Point `runtime.executable` at a capable build.
+- **The Qwen4 low-memory preset is not a universal 8 GB guarantee.** The
+  numbers above come from one RTX 4060 Laptop 8 GB / 15.2 GB RAM machine at
+  4096 context with UD-IQ2_XXS; a different GPU, RAM or runtime can behave
+  differently. The 30 GB UD-IQ4_XS kit and the Strata 8GB preset were not
+  run.
+- **Qwen3.5 was smoke-tested for light chat only** (reply `在`), with no
+  standard-mode or thinking verification; these models are not bundled.
+- **No pixel-level visual review** of the settings page was performed for
+  this release; client tests cover logic/copy.
+- **Categories have no defaults.** They are user-created and persist in
+  `models.json`; deleting a category only unassigns models. Hidden models
+  remain installed and are still resolvable for existing sessions.
+- **The attached Qwen4 Strata kit remains download-only and was not run.**
+  Its engine/installer are unexecuted third-party binaries; Qwen4 memory
+  chips are still full-load figures, not a minimum-VRAM requirement.
+
 ## 1.2.2 — 2026-12-19
 
 Corrects the online size and minimum-memory hints after a Qwen4 search card

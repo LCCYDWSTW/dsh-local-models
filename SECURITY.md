@@ -3,7 +3,7 @@
 ## Supported versions
 
 Security fixes are provided for the latest published `1.x` release of
-`dsh-local-models` (currently `1.2.2`), targeting DeepSeek Harness
+`dsh-local-models` (currently `1.3.0`), targeting DeepSeek Harness
 `0.3.0-rc.3`.
 
 ## Reporting a vulnerability
@@ -61,6 +61,13 @@ files in a report.
   to a cloud service or log their bytes.
 - The settings API is registered on DSH's own authenticated, same-origin Web
   route; no additional network listener is opened by the plugin.
+- The 1.3.0 metadata routes (`POST /models/update`, `POST /categories/action`)
+  only edit this plugin's local registry data in `models.json` — display name,
+  category, selector visibility, default thinking effort and category order.
+  They cannot change file paths, model files, provider routing or runtime
+  arguments. Values are length/type-checked, assigned categories must already
+  exist, and `未分类` / `uncategorized` / `ungrouped` are reserved. Deleting a
+  category only unassigns models; it never deletes model files.
 - Optional `HF_TOKEN` / `MODELSCOPE_API_TOKEN` values are sent only to the
   matching configured origin and are not forwarded across redirects. Catalog
   and download clients validate URLs and restrict auth headers to first-party
@@ -92,9 +99,12 @@ files in a report.
   matching SHA-256 proves only that the bytes match the pinned upstream file;
   it is not a safety review. The bundle is a download kit, not a model runtime
   or a Strata installer: the plugin does not convert/prepare the GGUF
-  trunk/pack or run Qwen4. The upstream 8 GB VRAM + 32 GB RAM + NVMe +
-  Strata 0.1.74 benchmark is not a claim that the kit runs on 15 GB-RAM
-  machines. Read the upstream licenses and terms before using the files.
+  trunk/pack or load the kit's files through llama-server. (Separately, since
+  1.3.0 a *user-installed* Qwen4 GGUF such as UD-IQ2_XXS can be loaded through
+  the normal plugin runtime — that model is not part of this kit.) The
+  upstream 8 GB VRAM + 32 GB RAM + NVMe + Strata 0.1.74 benchmark is not a
+  claim that the kit runs on 15 GB-RAM machines. Read the upstream licenses
+  and terms before using the files.
 - The **Official / Third-party provenance badges**, the original-vendor chip
   and the publisher label are rule-based UI hints from an in-plugin registry
   and name/repo-id patterns. They are not a platform certification, audit or
@@ -116,7 +126,7 @@ files in a report.
   GitHub Releases is a network dependency for first-time runtime installation.
 - Model licenses vary. Downloading a model does not grant rights beyond its
   license; check the license link shown before downloading. Gated or private
-  repositories are not supported for download in 1.2.2.
+  repositories are not supported for download in 1.3.0.
 - The optional compaction compatibility bridge edits DSH's `compaction-basic`
   configuration only for this plugin's provider, and only when a top-level,
   active row is addressable; other provider policies and other settings are
