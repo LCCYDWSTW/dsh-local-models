@@ -136,3 +136,58 @@ test('prepare/add/update normalize inputModalities and list/get return defensive
     await rm(dataDir, { recursive: true, force: true }).catch(() => undefined)
   }
 })
+
+test('custom categories and model display metadata persist through rename, delete and reload', async () => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'dsh-lm-store-'))
+  try {
+    const store = makeStore(dataDir)
+    await store.load()
+    assert.deepEqual(store.listCategories(), [])
+    await store.add(store.prepare({
+      id: 'qwen4',
+      name: 'Qwen4 original',
+      source: 'local',
+      files: [{ role: 'model', path: '/tmp/qwen4.gguf', sizeBytes: 2048 }],
+      primaryFile: '/tmp/qwen4.gguf',
+      managed: false,
+      verified: true,
+    }))
+
+    await store.addCategory('聊天')
+    await store.addCategory('视觉')
+    const updated = await store.update('qwen4', {
+      name: '我的 Qwen4',
+      category: '聊天',
+      showInSelector: false,
+      reasoningDefault: 'high',
+    })
+    assert.equal(updated?.name, '我的 Qwen4')
+    assert.equal(updated?.category, '聊天')
+    assert.equal(updated?.showInSelector, false)
+    assert.equal(updated?.reasoningDefault, 'high')
+    assert.deepEqual(store.listCategories(), ['聊天', '视觉'])
+
+    await store.renameCategory('聊天', '日常')
+    assert.deepEqual(store.listCategories(), ['日常', '视觉'])
+    assert.equal(store.get('qwen4')?.category, '日常')
+
+    const reloaded = makeStore(dataDir)
+    await reloaded.load()
+    assert.deepEqual(reloaded.listCategories(), ['日常', '视觉'])
+    assert.equal(reloaded.get('qwen4')?.category, '日常')
+    assert.equal(reloaded.get('qwen4')?.showInSelector, false)
+    assert.equal(reloaded.get('qwen4')?.name, '我的 Qwen4')
+
+    await reloaded.deleteCategory('日常')
+    assert.deepEqual(reloaded.listCategories(), ['视觉'])
+    assert.equal(reloaded.get('qwen4')?.category, undefined, 'deleting a category only unassigns its models')
+    assert.ok(reloaded.get('qwen4'), 'the model survives category deletion')
+
+    const syncStore = makeStore(dataDir)
+    syncStore.loadSync()
+    assert.deepEqual(syncStore.listCategories(), ['视觉'])
+    assert.equal(syncStore.get('qwen4')?.name, '我的 Qwen4')
+  } finally {
+    await rm(dataDir, { recursive: true, force: true }).catch(() => undefined)
+  }
+})

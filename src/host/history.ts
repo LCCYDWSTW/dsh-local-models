@@ -24,6 +24,7 @@ import { LlmError } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock, GenerateOptions, RequestMessage, ToolSchema } from '@deepseek-ai/dsh-llm'
 
 import type { InstalledModel, ModelInputModality, ModelMode } from '../shared/contracts.js'
+import { normalizeReasoningLevel, QWEN4_SERVER_EFFORT, supportsReasoning } from '../shared/reasoning.js'
 
 /** Function tool call in an assistant history message. `arguments` stays a raw JSON string. */
 export interface OpenAiToolCall {
@@ -69,8 +70,24 @@ export interface OpenAiChatRequest {
   stream_options: { include_usage: true }
   max_tokens?: number
   temperature?: number
+  /** llama.cpp OpenAI-compatible thinking control: "none" or a template level. */
+  reasoning_effort?: string
   stop?: string[]
   tools?: OpenAiToolSpec[]
+}
+
+/**
+ * Per-request thinking control for a reasoning-capable local model. DSH passes
+ * the effort selected by its own reasoning selector; an omitted value falls
+ * back to the model's saved default (off for legacy installs).
+ */
+export function reasoningRequestFields(
+  model: Pick<InstalledModel, 'name' | 'family' | 'reasoningDefault'>,
+  requested: unknown,
+): Pick<OpenAiChatRequest, 'reasoning_effort'> {
+  if (!supportsReasoning(model)) return {}
+  const level = normalizeReasoningLevel(requested) ?? normalizeReasoningLevel(model.reasoningDefault) ?? 'off'
+  return { reasoning_effort: QWEN4_SERVER_EFFORT[level] }
 }
 
 /** Options controlling message translation. */
@@ -651,6 +668,7 @@ export function buildChatRequest(
   if (typeof options.temperature === 'number' && Number.isFinite(options.temperature)) {
     request.temperature = options.temperature
   }
+  Object.assign(request, reasoningRequestFields(model, options.reasoningEffort))
   if (Array.isArray(options.stop)) {
     const stop = options.stop.filter((value): value is string => typeof value === 'string' && value.length > 0)
     if (stop.length > 0) request.stop = stop

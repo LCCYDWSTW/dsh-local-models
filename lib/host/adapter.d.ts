@@ -25,6 +25,8 @@ export interface LocalModelsAdapterOptions {
     runtime: RuntimeAccess;
     /** In-memory installed-model registry (`ModelStore` satisfies this). */
     models: AdapterModelSource;
+    /** User-defined category order for consistent selector sorting; optional for tests. */
+    categories?: () => readonly string[];
     /** Short persona used by light-mode conversations. */
     lightSystemPrompt: string;
     /**
@@ -125,6 +127,7 @@ export declare class LocalModelsAdapter extends LlmAdapter {
     private readonly providerName;
     private readonly runtime;
     private readonly models;
+    private readonly categories;
     private readonly lightSystemPrompt;
     private readonly resolveAttachments;
     private readonly fetchImpl;

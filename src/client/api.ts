@@ -7,6 +7,7 @@
 import { API_PREFIX } from '../shared/constants'
 import type {
   ActionResult,
+  CategoryActionRequest,
   DetailRequest,
   DownloadAction,
   DownloadRequest,
@@ -14,6 +15,7 @@ import type {
   ImportResult,
   LocalModelsState,
   ModelActionRequest,
+  ModelUpdateRequest,
   RepoDetail,
   SearchRequest,
   SearchResult,
@@ -114,6 +116,12 @@ export const api = {
   },
   modelAction(body: ModelActionRequest): Promise<ActionResult> {
     return request<ActionResult>('/models/action', { method: 'POST', body })
+  },
+  updateModel(body: ModelUpdateRequest): Promise<ActionResult> {
+    return request<ActionResult>('/models/update', { method: 'POST', body })
+  },
+  categoryAction(body: CategoryActionRequest): Promise<ActionResult> {
+    return request<ActionResult>('/categories/action', { method: 'POST', body })
   },
   importModel(body: ImportRequest): Promise<ImportResult> {
     return request<ImportResult>('/import', { method: 'POST', body })

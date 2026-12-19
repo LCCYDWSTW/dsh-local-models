@@ -47,9 +47,17 @@ export interface OpenAiChatRequest {
     };
     max_tokens?: number;
     temperature?: number;
+    /** llama.cpp OpenAI-compatible thinking control: "none" or a template level. */
+    reasoning_effort?: string;
     stop?: string[];
     tools?: OpenAiToolSpec[];
 }
+/**
+ * Per-request thinking control for a reasoning-capable local model. DSH passes
+ * the effort selected by its own reasoning selector; an omitted value falls
+ * back to the model's saved default (off for legacy installs).
+ */
+export declare function reasoningRequestFields(model: Pick<InstalledModel, 'name' | 'family' | 'reasoningDefault'>, requested: unknown): Pick<OpenAiChatRequest, 'reasoning_effort'>;
 /** Options controlling message translation. */
 export interface MessageMapOptions {
     mode: ModelMode;

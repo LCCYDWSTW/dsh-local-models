@@ -30,6 +30,7 @@ import type {
   RuntimeStateEntry,
 } from '../shared/contracts.js'
 import type { ResolvedConfig } from './config.js'
+import { supportsReasoning } from '../shared/reasoning.js'
 import { createHardwareProbe, basicHardwareInfo } from './hardware.js'
 import {
   sleep,
@@ -209,7 +210,6 @@ export function buildModelsPreset(models: readonly InstalledModel[]): string {
     'version = 1',
     '',
     '[*]',
-    'reasoning-budget = 0',
   ]
   const seen = new Set<string>()
   for (const model of models) {
@@ -227,12 +227,45 @@ export function buildModelsPreset(models: readonly InstalledModel[]): string {
       `[${model.id}]`,
       `model = ${toPresetPath(model.primaryFile)}`,
       `ctx-size = ${ctxSize}`,
-      'reasoning-budget = 0',
     )
+    // Thinking-capable families are driven per request through the DSH
+    // reasoning selector; everything else keeps the old immediate-end budget.
+    lines.push(supportsReasoning(model) ? 'reasoning-budget = -1' : 'reasoning-budget = 0')
     if (mmproj !== undefined) lines.push(`mmproj = ${toPresetPath(mmproj.path)}`)
+    if (isQwen4Model(model)) {
+      // Qwen4-35B-A3B keeps a ~20B Engram table in its trailing shard and a
+      // large routed-expert set in every layer. Reading Engram lazily from SSD
+      // and caching routed experts on the GPU lets the 8 GB VRAM + 16 GB RAM
+      // class of laptops load it at all. These were verified on this runtime
+      // (b13146) with UD-IQ2_XXS: ~4.1 GiB VRAM, ~33 s first load, and short
+      // replies after the first prompt. Without them the 8 GB machine cannot
+      // hold the model.
+      lines.push(
+        'load-mode = mmap',
+        'lazy-mode = on',
+        'override-tensor = per_layer_token_embd=CPU',
+        'n-gpu-layers = 99',
+        'n-cpu-moe = 41',
+        'moe-cache-mib = 2048',
+        'fit = on',
+        'fit-target = 512',
+        'cache-type-k = q8_0',
+        'cache-type-v = q8_0',
+        'parallel = 1',
+      )
+    }
   }
   lines.push('')
   return lines.join('\n')
+}
+
+/**
+ * Qwen4 needs an Engram-aware lazy loader and a routed-expert offload policy
+ * to fit on consumer hardware. The current runtime only has a low-memory
+ * preset for this family; every other model keeps the default placement.
+ */
+export function isQwen4Model(model: Pick<InstalledModel, 'name' | 'family'>): boolean {
+  return /qwen4/i.test(model.family ?? '') || /qwen4/i.test(model.name)
 }
 
 /**

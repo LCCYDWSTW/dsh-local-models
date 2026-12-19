@@ -26,6 +26,9 @@ export type ModelMode = 'light' | 'standard'
 /** Request modalities one model route accepts. Local models are always text-capable. */
 export type ModelInputModality = 'text' | 'image'
 
+/** Thinking effort levels exposed for local models that support reasoning. */
+export type ReasoningLevel = 'off' | 'low' | 'medium' | 'high'
+
 /** One installed file. Paths are absolute on the Host, never sent to a model. */
 export interface InstalledFile {
   role: 'model' | 'mmproj'
@@ -40,6 +43,12 @@ export interface InstalledModel {
   id: string
   name: string
   description?: string
+  /** User-defined collection shown as a badge in the native model selector. */
+  category?: string
+  /** False hides the model from the native model selector only; it stays installed. */
+  showInSelector?: boolean
+  /** Default thinking effort when the caller does not choose one. */
+  reasoningDefault?: ReasoningLevel
   source: ModelOrigin
   repoId?: string
   revision?: string
@@ -289,6 +298,22 @@ export interface ModelActionRequest {
   mode?: ModelMode
 }
 
+/** Edit the display metadata of one installed model. Omitted fields stay unchanged. */
+export interface ModelUpdateRequest {
+  id: string
+  name?: string
+  /** Empty string or null moves the model back to the uncategorized group. */
+  category?: string | null
+  showInSelector?: boolean
+  reasoningDefault?: ReasoningLevel
+}
+
+/** Add, rename or remove one user-defined category. */
+export type CategoryActionRequest =
+  | { action: 'create'; name: string }
+  | { action: 'rename'; from: string; to: string }
+  | { action: 'delete'; name: string }
+
 /** Import an existing `.gguf` file without copying its bytes. */
 export interface ImportRequest {
   path: string
@@ -313,6 +338,8 @@ export interface LocalModelsState {
   dataDir: string
   runtime: RuntimeInfo
   hardware: HardwareInfo
+  /** User-defined categories in display order. */
+  categories: string[]
   models: InstalledModelView[]
   downloads: DownloadTask[]
 }

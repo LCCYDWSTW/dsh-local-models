@@ -197,6 +197,7 @@ export async function apply(rawCtx: Context, rawConfig: LocalModelsConfig): Prom
     providerName: config.providerName,
     runtime,
     models: store,
+    categories: () => store.listCategories(),
     lightSystemPrompt: config.lightSystemPrompt,
     resolveAttachments: () => attachments,
   })

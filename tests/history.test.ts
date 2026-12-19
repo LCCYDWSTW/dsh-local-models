@@ -20,6 +20,7 @@ import {
   modelInputModalities,
   prepareChatRequest,
   prepareImageUrls,
+  reasoningRequestFields,
   supportsImageInput,
   type AttachmentStoreLike,
   type ImageAttachmentRefLike,
@@ -756,4 +757,18 @@ test('prepareChatRequest rejects clearly when a vision request cannot obtain att
   }), controller.signal)
   controller.abort(new Error('user cancelled image read'))
   await assert.rejects(pending, (error: unknown) => error instanceof Error && /user cancelled image read/.test(error.message))
+})
+
+test('reasoningRequestFields maps the four DSH Qwen4 tiers to template-safe server levels', () => {
+  const qwen4 = { name: 'Qwen4-35B-A3B', family: 'Qwen4-35B-A3B' }
+  const qwen3vl = { name: 'Qwen3-VL-8B', family: 'Qwen3-VL-8B' }
+  const plain = { name: 'Ministral-14B', family: 'Ministral-14B' }
+  assert.deepEqual(reasoningRequestFields(qwen4, 'high'), { reasoning_effort: 'xhigh' })
+  assert.deepEqual(reasoningRequestFields(qwen4, undefined), { reasoning_effort: 'none' }, 'legacy default is no thinking')
+  assert.deepEqual(reasoningRequestFields(qwen4, 'off'), { reasoning_effort: 'none' })
+  assert.deepEqual(reasoningRequestFields(qwen4, 'low'), { reasoning_effort: 'low' })
+  assert.deepEqual(reasoningRequestFields(qwen4, 'medium'), { reasoning_effort: 'high' }, 'medium is rejected by Qwen4; map to high')
+  assert.deepEqual(reasoningRequestFields(qwen4, 'bogus'), { reasoning_effort: 'none' })
+  assert.deepEqual(reasoningRequestFields(qwen3vl, 'high'), {}, 'Qwen3-VL template has no reasoning_effort support')
+  assert.deepEqual(reasoningRequestFields(plain, 'high'), {})
 })

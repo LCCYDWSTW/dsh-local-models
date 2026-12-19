@@ -103,6 +103,12 @@ export declare function toPresetPath(filePath: string): string;
  */
 export declare function buildModelsPreset(models: readonly InstalledModel[]): string;
 /**
+ * Qwen4 needs an Engram-aware lazy loader and a routed-expert offload policy
+ * to fit on consumer hardware. The current runtime only has a low-memory
+ * preset for this family; every other model keeps the default placement.
+ */
+export declare function isQwen4Model(model: Pick<InstalledModel, 'name' | 'family'>): boolean;
+/**
  * Parse `llama-server --version` output.
  * Example: `version: 1.1.0-dev (build 12823, commit 3ab385146)`.
  */

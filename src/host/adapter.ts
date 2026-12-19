@@ -21,12 +21,19 @@ import type {
   LlmFailure,
   LlmModelInfo,
   LlmProviderInfo,
+  LlmReasoningEffortInfo,
   LlmResolvedModelInfo,
   StreamChunk,
   TokenUsage,
 } from '@deepseek-ai/dsh-llm'
 
 import type { InstalledModel } from '../shared/contracts.js'
+import {
+  normalizeReasoningLevel,
+  REASONING_LEVEL_NAMES,
+  reasoningLevelsFor,
+  supportsReasoning,
+} from '../shared/reasoning.js'
 import { modelInputModalities, prepareChatRequest, type AttachmentStoreLike } from './history.js'
 import type { RuntimeAccess } from './runtime-contract.js'
 import { abortError, readSse } from './sse.js'
@@ -45,6 +52,8 @@ export interface LocalModelsAdapterOptions {
   runtime: RuntimeAccess
   /** In-memory installed-model registry (`ModelStore` satisfies this). */
   models: AdapterModelSource
+  /** User-defined category order for consistent selector sorting; optional for tests. */
+  categories?: () => readonly string[]
   /** Short persona used by light-mode conversations. */
   lightSystemPrompt: string
   /**
@@ -668,6 +677,7 @@ export class LocalModelsAdapter extends LlmAdapter {
   private readonly providerName: string
   private readonly runtime: RuntimeAccess
   private readonly models: AdapterModelSource
+  private readonly categories: (() => readonly string[]) | undefined
   private readonly lightSystemPrompt: string
   private readonly resolveAttachments: (() => AttachmentStoreLike | undefined) | undefined
   private readonly fetchImpl: typeof globalThis.fetch
@@ -677,6 +687,7 @@ export class LocalModelsAdapter extends LlmAdapter {
     this.providerName = options.providerName?.trim() || '本地模型'
     this.runtime = options.runtime
     this.models = options.models
+    this.categories = options.categories
     this.lightSystemPrompt = options.lightSystemPrompt ?? ''
     this.resolveAttachments = options.resolveAttachments
     this.fetchImpl = options.fetch ?? ((input, init) => globalThis.fetch(input, init))
@@ -692,16 +703,28 @@ export class LocalModelsAdapter extends LlmAdapter {
    * in-memory store: no filesystem probes, no runtime status calls, no I/O.
    */
   override async listModels(provider: string): Promise<readonly LlmModelInfo[]> {
-    return this.models.list().map((model): LlmModelInfo => {
-      const description = model.description?.trim()
-      return {
-        provider,
-        id: model.id,
-        name: model.name,
-        ...(description === undefined || description.length === 0 ? {} : { description }),
-        inputModalities: modelInputModalities(model),
-      }
-    })
+    const order = this.categories?.() ?? []
+    const rank = (category: string | undefined): number => {
+      if (category === undefined || category.trim().length === 0) return order.length + 1
+      const index = order.indexOf(category)
+      return index < 0 ? order.length : index
+    }
+    return this.models.list()
+      .filter(model => model.showInSelector !== false)
+      .map((model, index) => ({ model, index }))
+      .sort((left, right) => rank(left.model.category) - rank(right.model.category) || left.index - right.index)
+      .map(({ model }): LlmModelInfo => {
+        const description = model.description?.trim()
+        const category = model.category?.trim()
+        return {
+          provider,
+          id: model.id,
+          name: model.name,
+          ...(description === undefined || description.length === 0 ? {} : { description }),
+          ...(category === undefined || category.length === 0 ? {} : { badge: { text: category, tone: 'neutral' as const } }),
+          inputModalities: modelInputModalities(model),
+        }
+      })
   }
 
   /**
@@ -713,6 +736,9 @@ export class LocalModelsAdapter extends LlmAdapter {
     const entry = this.models.get(model)
     if (entry === undefined) throw new LlmError(`local-models: model "${model}" is not installed`, 'UNKNOWN_MODEL')
     const description = entry.description?.trim()
+    const levels = reasoningLevelsFor(entry)
+    const storedDefault = normalizeReasoningLevel(entry.reasoningDefault)
+    const defaultLevel = storedDefault !== undefined && levels.includes(storedDefault) ? storedDefault : 'off'
     return {
       provider,
       id: model,
@@ -721,6 +747,17 @@ export class LocalModelsAdapter extends LlmAdapter {
       inputModalities: modelInputModalities(entry),
       context: { contextWindow: entry.contextWindow },
       defaultMaxTokens: entry.maxTokens,
+      ...(levels.length > 0
+        ? {
+          reasoning: {
+            efforts: levels.map((level): LlmReasoningEffortInfo => ({
+              id: level as LlmReasoningEffortInfo['id'],
+              name: REASONING_LEVEL_NAMES[level],
+            })),
+            defaultEffort: defaultLevel as LlmReasoningEffortInfo['id'],
+          },
+        }
+        : {}),
     }
   }
 

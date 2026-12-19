@@ -32,6 +32,7 @@ export declare class ModelStore {
     readonly modelsFile: string;
     private readonly defaults;
     private models;
+    private categories;
     private writeChain;
     constructor(options: ModelStoreOptions);
     static fromConfig(config: ResolvedConfig, options?: {
@@ -44,6 +45,14 @@ export declare class ModelStore {
      */
     loadSync(): void;
     list(): InstalledModel[];
+    /** User-defined categories in their display order. */
+    listCategories(): string[];
+    /** Append one already-validated category name. */
+    addCategory(name: string): Promise<void>;
+    /** Rename a category and move every model assigned to it. */
+    renameCategory(from: string, to: string): Promise<boolean>;
+    /** Remove a category; its models stay installed and become uncategorized. */
+    deleteCategory(name: string): Promise<boolean>;
     get(id: string): InstalledModel | undefined;
     has(id: string): boolean;
     suggestId(base: string): string;

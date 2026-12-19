@@ -935,6 +935,51 @@ test('LocalModelsAdapter metadata reads installed models with zero runtime or ne
   assert.equal(fetchCalls, 0)
 })
 
+test('LocalModelsAdapter hides selector-opt-out models, orders categories, labels badges and exposes thinking efforts', async () => {
+  const hidden = model({ id: 'hidden-model', name: 'Hidden Model', category: '聊天', showInSelector: false })
+  const uncategorized = model({ id: 'plain-model', name: 'Plain Model', family: 'Qwen3-8B' })
+  const visionModel = model({
+    id: 'vision-model',
+    name: 'Qwen3-VL-8B',
+    family: 'Qwen3-VL-8B',
+    category: '视觉',
+  })
+  const chatModel = model({ id: 'chat-model', name: 'Qwen4-35B-A3B', family: 'Qwen4-35B-A3B', category: '聊天' })
+  const adapter = new LocalModelsAdapter({
+    providerName: '本地模型',
+    runtime: { ensureModelLoaded: async () => { throw new Error('metadata reads must not load models') } },
+    models: modelSource([hidden, uncategorized, visionModel, chatModel]),
+    categories: () => ['聊天', '视觉'],
+    lightSystemPrompt: 'short',
+  })
+
+  const listed = await adapter.listModels('local-models')
+  assert.deepEqual(
+    listed.map(entry => [entry.id, entry.badge?.text]),
+    [
+      ['chat-model', '聊天'],
+      ['vision-model', '视觉'],
+      ['plain-model', undefined],
+    ],
+    'hidden models are omitted; categories follow the saved order; uncategorized models come last',
+  )
+
+  const qwen4 = await adapter.resolveModel('local-models', 'chat-model')
+  assert.deepEqual(qwen4.reasoning, {
+    efforts: [
+      { id: 'off', name: '关' },
+      { id: 'low', name: '低' },
+      { id: 'medium', name: '中' },
+      { id: 'high', name: '高' },
+    ],
+    defaultEffort: 'off',
+  })
+  const qwen3vl = await adapter.resolveModel('local-models', 'vision-model')
+  assert.equal(qwen3vl.reasoning, undefined, 'Qwen3-VL has no verified effort switch, so no fake options appear')
+  const plain = await adapter.resolveModel('local-models', 'plain-model')
+  assert.equal(plain.reasoning, undefined, 'non-reasoning families keep fake-free options')
+})
+
 test('LocalModelsAdapter converts a runtime/load failure into one error finish without calling HTTP', async () => {
   let fetchCalls = 0
   const adapter = new LocalModelsAdapter({

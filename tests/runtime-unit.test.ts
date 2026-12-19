@@ -14,6 +14,7 @@ import {
   extractLoadDiagnostic,
   extractRouterModels,
   findRuntimeCandidates,
+  isQwen4Model,
   parseVersionOutput,
 } from '../src/host/runtime.js'
 import {
@@ -78,6 +79,40 @@ test('buildModelsPreset writes version, shared defaults and one section per mode
     assert.equal(expectedPath.includes('\\'), false)
     assert.equal(expectedPath.includes('/'), true)
   }
+})
+
+test('Qwen4 presets carry the low-memory Engram and MoE offload policy', () => {
+  const qwen4 = makeModel({
+    id: 'qwen4-test',
+    name: 'Qwen4-35B-A3B · UD-IQ2_XXS',
+    family: 'Qwen4-35B-A3B',
+  })
+  const qwen3 = makeModel({ id: 'qwen3-test', name: 'Qwen3-Test', family: 'Qwen3-Test' })
+  assert.equal(isQwen4Model(qwen4), true)
+  assert.equal(isQwen4Model(qwen3), false)
+  assert.equal(isQwen4Model(makeModel({ name: 'Qwen4-35B-A3B · UD-IQ2_XXS' })), true)
+
+  const lines = buildModelsPreset([qwen4]).split('\n')
+  for (const line of [
+    'load-mode = mmap',
+    'lazy-mode = on',
+    'override-tensor = per_layer_token_embd=CPU',
+    'n-gpu-layers = 99',
+    'n-cpu-moe = 41',
+    'moe-cache-mib = 2048',
+    'fit = on',
+    'fit-target = 512',
+    'cache-type-k = q8_0',
+    'cache-type-v = q8_0',
+    'parallel = 1',
+  ]) {
+    assert.ok(lines.includes(line), `missing Qwen4 preset line: ${line}`)
+  }
+  assert.ok(lines.includes('reasoning-budget = -1'), 'Qwen4 thinking is controllable per request')
+  const qwen3vl = makeModel({ id: 'qwen3vl-test', name: 'Qwen3-VL-8B', family: 'Qwen3-VL-8B' })
+  assert.ok(buildModelsPreset([qwen3vl]).includes('reasoning-budget = 0'), 'no fake effort selector for unverified templates')
+  assert.equal(buildModelsPreset([qwen3]).includes('lazy-mode = on'), false)
+  assert.equal(buildModelsPreset([qwen3]).includes('reasoning-budget = 0'), true)
 })
 
 test('buildModelsPreset rejects unsafe ids, duplicates and control characters', () => {

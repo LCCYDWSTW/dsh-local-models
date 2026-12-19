@@ -3,20 +3,26 @@
  * cancel / retry / dismiss) followed by installed model cards with runtime
  * state, chat-mode switch, start / stop and inline delete confirmation.
  */
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type {
+  CategoryActionRequest,
   DownloadAction,
   DownloadTask,
   InstalledModelView,
   LocalModelsState,
   ModelMode,
+  ModelUpdateRequest,
+  ReasoningLevel,
 } from '../shared/contracts'
+import { normalizeReasoningLevel, reasoningLevelsFor } from '../shared/reasoning'
 import { api, errorMessage } from './api'
 import {
   DOWNLOAD_STATUS_KEYS,
   MODE_LABEL_KEYS,
   MODEL_STATUS_KEYS,
   ORIGIN_LABEL_KEYS,
+  REASONING_HINT_KEYS,
+  REASONING_LABEL_KEYS,
   type Translate,
 } from './locales'
 import {
@@ -194,9 +200,11 @@ function ModelCard({
   runtimeAvailable,
   pending,
   confirming,
+  categories,
   onStart,
   onStop,
   onSetMode,
+  onUpdate,
   onAskDelete,
   onCancelDelete,
   onConfirmDelete,
@@ -204,11 +212,13 @@ function ModelCard({
   model: InstalledModelView
   t: Translate
   runtimeAvailable: boolean
-  pending: { id: string; action: 'start' | 'stop' | 'delete' | 'setMode' } | null
+  pending: { id: string; action: 'start' | 'stop' | 'delete' | 'setMode' | 'update' } | null
   confirming: boolean
+  categories: string[]
   onStart: (model: InstalledModelView) => void
   onStop: (model: InstalledModelView) => void
   onSetMode: (model: InstalledModelView, mode: ModelMode) => void
+  onUpdate: (model: InstalledModelView, patch: Omit<ModelUpdateRequest, 'id'>) => void
   onAskDelete: (model: InstalledModelView) => void
   onCancelDelete: () => void
   onConfirmDelete: (model: InstalledModelView) => void
@@ -245,6 +255,20 @@ function ModelCard({
   const modeBusy = busy && busyAction === 'setMode'
   const deleting = busy && busyAction === 'delete'
   const vision = isVisionInstalled(model)
+  const [organizing, setOrganizing] = useState(false)
+  const [nameDraft, setNameDraft] = useState(model.name)
+  useEffect(() => { setNameDraft(model.name) }, [model.name])
+  const trimmedName = nameDraft.trim()
+  const reasoningLevels = reasoningLevelsFor(model)
+  const reasoningSupported = reasoningLevels.length > 0
+  const currentReasoning: ReasoningLevel = normalizeReasoningLevel(model.reasoningDefault) ?? 'off'
+  const categoryOptions = model.category !== undefined && !categories.includes(model.category)
+    ? [model.category, ...categories]
+    : categories
+  const saveName = (): void => {
+    if (busy || trimmedName.length === 0 || trimmedName === model.name) return
+    onUpdate(model, { name: trimmedName })
+  }
   return (
     <div className="lm-model" aria-busy={busy || undefined}>
       <div className="lm-modelTop">
@@ -284,12 +308,106 @@ function ModelCard({
             </span>
           )
           : null}
+        {model.showInSelector === false
+          ? (
+            <span className="lm-badge lm-badgeWarn" title={t('installed.card.showInSelectorHint')}>
+              {t('installed.card.hiddenBadge')}
+            </span>
+          )
+          : null}
         <span className="lm-metaChip" title={t('catalog.detail.size')}>{formatBytes(size)}</span>
         <span className="lm-metaChip">{t('installed.context', { context: formatContext(model.contextWindow) })}</span>
         {model.license !== undefined && model.license.length > 0
           ? <span className="lm-metaChip" title={t('catalog.detail.license')}>{model.license}</span>
           : null}
       </div>
+      {organizing
+        ? (
+          <div className="lm-organize">
+            <div className="lm-organizeRow">
+              <label className="lm-field lm-organizeGrow" htmlFor={`lm-name-${model.id}`}>
+                <span className="lm-label">{t('installed.card.displayName')}</span>
+                <input
+                  id={`lm-name-${model.id}`}
+                  className="lm-input"
+                  value={nameDraft}
+                  maxLength={80}
+                  disabled={busy || confirming}
+                  onChange={event => setNameDraft(event.target.value)}
+                  onKeyDown={event => {
+                    if (event.key === 'Enter') { event.preventDefault(); saveName() }
+                  }}
+                />
+              </label>
+              <button
+                type="button"
+                className="lm-btn lm-btnSecondary lm-btnSm lm-organizeSave"
+                disabled={busy || confirming || trimmedName.length === 0 || trimmedName === model.name}
+                onClick={saveName}
+              >
+                {t('installed.card.saveName')}
+              </button>
+            </div>
+            <p className="lm-fieldHint lm-organizeHint">{t('installed.card.nameHint')}</p>
+            <div className="lm-organizeRow">
+              <label className="lm-field lm-organizeGrow" htmlFor={`lm-category-${model.id}`}>
+                <span className="lm-label">{t('installed.card.category')}</span>
+                <select
+                  id={`lm-category-${model.id}`}
+                  className="lm-select"
+                  value={model.category ?? ''}
+                  disabled={busy || confirming}
+                  onChange={event => {
+                    const category = event.target.value
+                    onUpdate(model, { category: category === '' ? null : category })
+                  }}
+                >
+                  <option value="">{t('installed.uncategorized')}</option>
+                  {categoryOptions.map(category => <option key={category} value={category}>{category}</option>)}
+                </select>
+              </label>
+              {reasoningSupported
+                ? (
+                  <div className="lm-field lm-organizeGrow">
+                    <span className="lm-label">{t('installed.card.defaultReasoning')}</span>
+                    <div className="lm-modeSeg" role="group" aria-label={t('installed.card.defaultReasoning')}>
+                      {reasoningLevels.map(level => (
+                        <button
+                          key={level}
+                          type="button"
+                          className="lm-modeBtn"
+                          aria-pressed={currentReasoning === level}
+                          disabled={busy || confirming}
+                          title={t(REASONING_HINT_KEYS[level])}
+                          onClick={() => {
+                            if (currentReasoning !== level) onUpdate(model, { reasoningDefault: level })
+                          }}
+                        >
+                          {t(REASONING_LABEL_KEYS[level])}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )
+                : null}
+            </div>
+            {reasoningSupported ? <p className="lm-fieldHint lm-organizeHint">{t('installed.card.reasoningHint')}</p> : null}
+            <label className="lm-checkRow">
+              <input
+                type="checkbox"
+                className="lm-check"
+                checked={model.showInSelector !== false}
+                disabled={busy || confirming}
+                onChange={event => onUpdate(model, { showInSelector: event.target.checked })}
+              />
+              <span className="lm-checkText">
+                <span className="lm-checkLabel">{t('installed.card.showInSelector')}</span>
+                <span className="lm-fieldHint">{t('installed.card.showInSelectorHint')}</span>
+              </span>
+            </label>
+          </div>
+        )
+        : null}
       {showError
         ? (
           <p className="lm-modelError" role="status">
@@ -319,6 +437,15 @@ function ModelCard({
           {modeBusy ? <span className="lm-spinner" aria-hidden="true" aria-label={t('installed.mode.saving')} /> : null}
         </div>
         <div className="lm-modelActions">
+          <button
+            type="button"
+            className="lm-btn lm-btnGhost lm-btnSm"
+            aria-expanded={organizing}
+            disabled={busy || confirming}
+            onClick={() => setOrganizing(open => !open)}
+          >
+            {organizing ? t('installed.card.collapse') : t('installed.card.organize')}
+          </button>
           {(canStop && !starting) || stopping
             ? (
               <button
@@ -395,11 +522,144 @@ function ModelCard({
   )
 }
 
+/** Inline category manager shown above the grouped installed cards. */
+function CategoryManager({
+  t,
+  categories,
+  busy,
+  onAction,
+}: {
+  t: Translate
+  categories: string[]
+  busy: boolean
+  onAction: (request: CategoryActionRequest) => Promise<boolean>
+}) {
+  const [newName, setNewName] = useState('')
+  const [renaming, setRenaming] = useState<string | null>(null)
+  const [renameDraft, setRenameDraft] = useState('')
+
+  const create = async (): Promise<void> => {
+    const name = newName.trim()
+    if (busy || name.length === 0) return
+    if (await onAction({ action: 'create', name })) setNewName('')
+  }
+  const rename = async (): Promise<void> => {
+    if (renaming === null || busy) return
+    const to = renameDraft.trim()
+    if (to.length === 0) return
+    if (to === renaming) { setRenaming(null); return }
+    if (await onAction({ action: 'rename', from: renaming, to })) setRenaming(null)
+  }
+
+  return (
+    <div className="lm-catManager">
+      <div className="lm-catHead">
+        <span className="lm-label">{t('installed.categories.title')}</span>
+      </div>
+      <p className="lm-fieldHint lm-organizeHint">{t('installed.categories.hint')}</p>
+      {categories.length === 0
+        ? <p className="lm-fieldHint lm-organizeHint">{t('installed.categories.empty')}</p>
+        : (
+          <div className="lm-catRows">
+            {categories.map(category => (
+              <div className="lm-catRow" key={category}>
+                {renaming === category
+                  ? (
+                    <>
+                      <input
+                        className="lm-input lm-catRenameInput"
+                        value={renameDraft}
+                        maxLength={32}
+                        autoFocus
+                        disabled={busy}
+                        aria-label={t('installed.categories.rename')}
+                        onChange={event => setRenameDraft(event.target.value)}
+                        onKeyDown={event => {
+                          if (event.key === 'Enter') { event.preventDefault(); void rename() }
+                          else if (event.key === 'Escape') setRenaming(null)
+                        }}
+                      />
+                      <div className="lm-catRowActions">
+                        <button
+                          type="button"
+                          className="lm-btn lm-btnPrimary lm-btnXs"
+                          disabled={busy || renameDraft.trim().length === 0}
+                          onClick={() => { void rename() }}
+                        >
+                          {t('installed.categories.save')}
+                        </button>
+                        <button
+                          type="button"
+                          className="lm-btn lm-btnGhost lm-btnXs"
+                          disabled={busy}
+                          onClick={() => setRenaming(null)}
+                        >
+                          {t('installed.categories.cancel')}
+                        </button>
+                      </div>
+                    </>
+                  )
+                  : (
+                    <>
+                      <span className="lm-tag">{category}</span>
+                      <div className="lm-catRowActions">
+                        <button
+                          type="button"
+                          className="lm-btn lm-btnGhost lm-btnXs"
+                          disabled={busy}
+                          onClick={() => { setRenaming(category); setRenameDraft(category) }}
+                        >
+                          {t('installed.categories.rename')}
+                        </button>
+                        <button
+                          type="button"
+                          className="lm-btn lm-btnDanger lm-btnXs"
+                          disabled={busy}
+                          onClick={() => { void onAction({ action: 'delete', name: category }) }}
+                        >
+                          {t('installed.categories.delete')}
+                        </button>
+                      </div>
+                    </>
+                  )}
+              </div>
+            ))}
+          </div>
+        )}
+      <div className="lm-catAddRow">
+        <input
+          className="lm-input"
+          value={newName}
+          maxLength={32}
+          disabled={busy}
+          placeholder={t('installed.categories.newPlaceholder')}
+          aria-label={t('installed.categories.newPlaceholder')}
+          onChange={event => setNewName(event.target.value)}
+          onKeyDown={event => {
+            if (event.key === 'Enter') { event.preventDefault(); void create() }
+          }}
+        />
+        <button
+          type="button"
+          className="lm-btn lm-btnSecondary lm-btnSm"
+          disabled={busy || newName.trim().length === 0}
+          onClick={() => { void create() }}
+        >
+          {t('installed.categories.add')}
+        </button>
+      </div>
+      <p className="lm-fieldHint lm-organizeHint">{t('installed.categories.deleteHint')}</p>
+    </div>
+  )
+}
+
 /** The Installed tab. */
 export function InstalledView({ t, state, notify, switchTab, refresh }: InstalledViewProps) {
   const [taskPending, setTaskPending] = useState<{ id: string; action: DownloadAction } | null>(null)
-  const [modelPending, setModelPending] = useState<{ id: string; action: 'start' | 'stop' | 'delete' | 'setMode' } | null>(null)
+  const [modelPending, setModelPending] = useState<{ id: string; action: 'start' | 'stop' | 'delete' | 'setMode' | 'update' } | null>(null)
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  const [managingCategories, setManagingCategories] = useState(false)
+  const [categoryBusy, setCategoryBusy] = useState(false)
 
   const runTask = useCallback(async (task: DownloadTask, action: DownloadAction) => {
     if (taskPending !== null) return
@@ -450,19 +710,88 @@ export function InstalledView({ t, state, notify, switchTab, refresh }: Installe
     }
   }, [modelPending, notify, refresh, t])
 
+  const runMeta = useCallback(async (
+    model: InstalledModelView,
+    patch: Omit<ModelUpdateRequest, 'id'>,
+  ) => {
+    if (modelPending !== null) return
+    setModelPending({ id: model.id, action: 'update' })
+    try {
+      await api.updateModel({ id: model.id, ...patch })
+      notify('success', t('action.metaSaved', { name: patch.name ?? model.name }))
+      await refresh()
+    } catch (failure) {
+      notify('error', t('feedback.actionFailed', { message: errorMessage(t, failure) }))
+    } finally {
+      setModelPending(null)
+    }
+  }, [modelPending, notify, refresh, t])
+
+  const runCategory = useCallback(async (request: CategoryActionRequest): Promise<boolean> => {
+    if (categoryBusy) return false
+    setCategoryBusy(true)
+    try {
+      await api.categoryAction(request)
+      const message = request.action === 'create'
+        ? t('action.categoryAdded', { name: request.name })
+        : request.action === 'rename'
+          ? t('action.categoryRenamed', { name: request.to })
+          : t('action.categoryDeleted', { name: request.name })
+      notify('success', message)
+      await refresh()
+      return true
+    } catch (failure) {
+      notify('error', t('feedback.actionFailed', { message: errorMessage(t, failure) }))
+      return false
+    } finally {
+      setCategoryBusy(false)
+    }
+  }, [categoryBusy, notify, refresh, t])
+
   const models = state.models
+  const categories = state.categories ?? []
   const tasks = [...state.downloads].sort((left, right) => Number(left.status === 'completed') - Number(right.status === 'completed'))
+  const activeTasks = tasks.filter(task => task.status !== 'completed')
+  const completedTasks = tasks.filter(task => task.status === 'completed')
+  const hiddenCount = models.filter(model => model.showInSelector === false).length
+  const groupedModels: { category: string | undefined; models: InstalledModelView[] }[] = categories
+    .map(category => ({ category, models: models.filter(model => model.category === category) }))
+    .filter(group => group.models.length > 0)
+  const ungrouped = models.filter(model => !model.category || !categories.includes(model.category))
+  if (ungrouped.length > 0) groupedModels.push({ category: undefined, models: ungrouped })
+
+  const renderModelCard = (model: InstalledModelView) => (
+    <ModelCard
+      key={model.id}
+      model={model}
+      t={t}
+      runtimeAvailable={state.runtime.available}
+      pending={modelPending}
+      confirming={confirmDeleteId === model.id}
+      categories={categories}
+      onStart={target => { void runModel(target, 'start') }}
+      onStop={target => { void runModel(target, 'stop') }}
+      onSetMode={(target, mode) => {
+        if (target.mode === mode) return
+        void runModel(target, 'setMode', mode)
+      }}
+      onUpdate={(target, patch) => { void runMeta(target, patch) }}
+      onAskDelete={target => setConfirmDeleteId(target.id)}
+      onCancelDelete={() => setConfirmDeleteId(null)}
+      onConfirmDelete={target => { void runModel(target, 'delete') }}
+    />
+  )
 
   return (
     <div className="lm-panel">
-      {tasks.length > 0
+      {activeTasks.length > 0
         ? (
           <section aria-label={t('installed.downloadsTitle')}>
             <div className="lm-sectionHead">
               <h3 className="lm-sectionTitle">{t('installed.downloadsTitle')}</h3>
             </div>
             <div className="lm-tasks" style={{ marginTop: '8px' }}>
-              {tasks.map(task => (
+              {activeTasks.map(task => (
                 <TaskRow
                   key={task.id}
                   task={task}
@@ -476,12 +805,54 @@ export function InstalledView({ t, state, notify, switchTab, refresh }: Installe
         )
         : null}
 
+      {completedTasks.length > 0
+        ? (
+          <details className="lm-records">
+            <summary className="lm-recordsSummary">
+              <span className="lm-sectionTitle">{t('installed.records.summary', { n: completedTasks.length })}</span>
+            </summary>
+            <p className="lm-fieldHint lm-organizeHint">{t('installed.records.hint')}</p>
+            <div className="lm-tasks" style={{ marginTop: '8px' }}>
+              {completedTasks.map(task => (
+                <TaskRow
+                  key={task.id}
+                  task={task}
+                  t={t}
+                  pending={taskPending}
+                  onAction={(target, action) => { void runTask(target, action) }}
+                />
+              ))}
+            </div>
+          </details>
+        )
+        : null}
+
       <section aria-label={t('installed.title')}>
         <div className="lm-sectionHead">
           <h3 className="lm-sectionTitle">{t('installed.title')}</h3>
+          <div className="lm-inlineActions">
+            {hiddenCount > 0
+              ? <span className="lm-sectionHint" title={t('installed.hiddenHint')}>{t('installed.hiddenCount', { n: hiddenCount })}</span>
+              : null}
+            {models.length > 0
+              ? (
+                <button
+                  type="button"
+                  className="lm-btn lm-btnGhost lm-btnSm"
+                  aria-expanded={managingCategories}
+                  onClick={() => setManagingCategories(open => !open)}
+                >
+                  {managingCategories ? t('installed.manageCategoriesClose') : t('installed.manageCategories')}
+                </button>
+              )
+              : null}
+          </div>
         </div>
         {!state.runtime.available && models.length > 0
           ? <p className="lm-note" style={{ marginTop: '6px' }}>{t('installed.runtimeMissingHint')}</p>
+          : null}
+        {managingCategories && models.length > 0
+          ? <CategoryManager t={t} categories={categories} busy={categoryBusy} onAction={runCategory} />
           : null}
         {models.length === 0
           ? (
@@ -501,25 +872,17 @@ export function InstalledView({ t, state, notify, switchTab, refresh }: Installe
             </div>
           )
           : (
-            <div className="lm-models" style={{ marginTop: '8px' }}>
-              {models.map(model => (
-                <ModelCard
-                  key={model.id}
-                  model={model}
-                  t={t}
-                  runtimeAvailable={state.runtime.available}
-                  pending={modelPending}
-                  confirming={confirmDeleteId === model.id}
-                  onStart={target => { void runModel(target, 'start') }}
-                  onStop={target => { void runModel(target, 'stop') }}
-                  onSetMode={(target, mode) => {
-                    if (target.mode === mode) return
-                    void runModel(target, 'setMode', mode)
-                  }}
-                  onAskDelete={target => setConfirmDeleteId(target.id)}
-                  onCancelDelete={() => setConfirmDeleteId(null)}
-                  onConfirmDelete={target => { void runModel(target, 'delete') }}
-                />
+            <div className="lm-modelGroups" style={{ marginTop: '8px' }}>
+              {groupedModels.map(group => (
+                <div className="lm-categoryGroup" key={group.category ?? '__uncategorized__'}>
+                  <div className="lm-categoryHead">
+                    <span className="lm-categoryTitle">{group.category ?? t('installed.uncategorized')}</span>
+                    <span className="lm-sectionHint">{group.models.length}</span>
+                  </div>
+                  <div className="lm-models">
+                    {group.models.map(renderModelCard)}
+                  </div>
+                </div>
               ))}
             </div>
           )}

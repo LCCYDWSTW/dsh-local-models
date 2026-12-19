@@ -99,6 +99,7 @@ export class ModelStore {
 
   private readonly defaults: Pick<ModelStoreOptions, 'defaultContextWindow' | 'defaultMaxTokens' | 'defaultMode'>
   private models: InstalledModel[] = []
+  private categories: string[] = []
   private writeChain: Promise<void> = Promise.resolve()
 
   constructor(options: ModelStoreOptions) {
@@ -134,10 +135,11 @@ export class ModelStore {
       ensureDir(this.logsDir),
       ensureDir(this.runtimeDir),
     ])
-    const data = await readJson<{ models?: InstalledModel[] }>(this.modelsFile, { models: [] })
+    const data = await readJson<{ models?: InstalledModel[]; categories?: unknown }>(this.modelsFile, { models: [] })
     // Older records may predate `inputModalities`; default them to text-only in
     // memory without rewriting models.json until an update is saved.
     this.models = Array.isArray(data.models) ? data.models.filter(isInstalledModel).map(hydrateModel) : []
+    this.categories = normalizeCategories(data.categories)
   }
 
   /**
@@ -149,15 +151,55 @@ export class ModelStore {
       mkdirSync(dir, { recursive: true })
     }
     try {
-      const parsed = JSON.parse(readFileSync(this.modelsFile, 'utf8')) as { models?: InstalledModel[] }
+      const parsed = JSON.parse(readFileSync(this.modelsFile, 'utf8')) as { models?: InstalledModel[]; categories?: unknown }
       this.models = Array.isArray(parsed.models) ? parsed.models.filter(isInstalledModel).map(hydrateModel) : []
+      this.categories = normalizeCategories(parsed.categories)
     } catch {
       this.models = []
+      this.categories = []
     }
   }
 
   list(): InstalledModel[] {
     return this.models.map(cloneModel)
+  }
+
+  /** User-defined categories in their display order. */
+  listCategories(): string[] {
+    return [...this.categories]
+  }
+
+  /** Append one already-validated category name. */
+  async addCategory(name: string): Promise<void> {
+    if (this.categories.includes(name)) throw new Error(`Category "${name}" already exists`)
+    this.categories.push(name)
+    await this.persist()
+  }
+
+  /** Rename a category and move every model assigned to it. */
+  async renameCategory(from: string, to: string): Promise<boolean> {
+    if (from === to) return this.categories.includes(from)
+    const index = this.categories.indexOf(from)
+    if (index < 0) return false
+    if (this.categories.includes(to)) throw new Error(`Category "${to}" already exists`)
+    this.categories[index] = to
+    for (const model of this.models) {
+      if (model.category === from) model.category = to
+    }
+    await this.persist()
+    return true
+  }
+
+  /** Remove a category; its models stay installed and become uncategorized. */
+  async deleteCategory(name: string): Promise<boolean> {
+    const index = this.categories.indexOf(name)
+    if (index < 0) return false
+    this.categories.splice(index, 1)
+    for (const model of this.models) {
+      if (model.category === name) delete model.category
+    }
+    await this.persist()
+    return true
   }
 
   get(id: string): InstalledModel | undefined {
@@ -221,7 +263,7 @@ export class ModelStore {
   persist(): Promise<void> {
     this.writeChain = this.writeChain
       .catch(() => undefined)
-      .then(() => writeJsonAtomic(this.modelsFile, { version: 1, models: this.models }))
+      .then(() => writeJsonAtomic(this.modelsFile, { version: 1, models: this.models, categories: this.categories }))
     return this.writeChain
   }
 
@@ -237,6 +279,18 @@ export class ModelStore {
     }
     if (existsSync(resolved)) await rm(resolved, { recursive: true, force: true })
   }
+}
+
+function normalizeCategories(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  const out: string[] = []
+  for (const raw of value) {
+    if (typeof raw !== 'string') continue
+    const name = raw.trim()
+    if (name.length === 0 || name.length > 40 || out.includes(name)) continue
+    out.push(name)
+  }
+  return out
 }
 
 function isInstalledModel(value: unknown): value is InstalledModel {

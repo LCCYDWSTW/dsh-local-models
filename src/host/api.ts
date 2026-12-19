@@ -9,6 +9,7 @@ import { API_PREFIX, PLUGIN_VERSION } from '../shared/constants.js'
 import type {
   ActionResult,
   ApiOk,
+  CategoryActionRequest,
   CatalogSource,
   DetailRequest,
   DownloadAction,
@@ -17,16 +18,19 @@ import type {
   DownloadTask,
   HardwareInfo,
   ImportRequest,
+  InstalledModel,
   InstalledModelView,
   LocalModelsState,
   ModelActionRequest,
   ModelMode,
+  ModelUpdateRequest,
   RepoDetail,
   RuntimeActionRequest,
   RuntimeInfo,
   SearchRequest,
   SearchResult,
 } from '../shared/contracts.js'
+import { normalizeReasoningLevel, supportsReasoning } from '../shared/reasoning.js'
 import type { ResolvedConfig } from './config.js'
 import { classifyProvenance } from './catalog/provenance.js'
 import { errorCode, errorMessage, HttpError, readJsonBody, requiredString, sendError, sendJson, asObject, optionalPositiveInt, optionalString } from './http.js'
@@ -157,6 +161,75 @@ function parseModelAction(value: unknown): ModelActionRequest {
   return { id, action: action as 'start' | 'stop' | 'delete' }
 }
 
+/** User-facing display-name validation for rename requests. */
+function parseDisplayName(value: unknown): string {
+  if (typeof value !== 'string') throw new HttpError(400, 'INVALID_NAME', '显示名称必须是文字')
+  const name = value.trim()
+  if (name.length === 0) throw new HttpError(400, 'INVALID_NAME', '显示名称不能为空')
+  if (name.length > 80) throw new HttpError(400, 'INVALID_NAME', '显示名称最多 80 个字符')
+  if (/[\u0000-\u001f\u007f]/.test(name)) throw new HttpError(400, 'INVALID_NAME', '显示名称不能包含换行或控制字符')
+  return name
+}
+
+/** Trim and validate a category label. Reserved labels are rejected so the
+ * UI's built-in “uncategorized” bucket cannot collide with a custom group. */
+function parseCategoryLabel(value: unknown, field: '分类名称' | '新分类名称'): string {
+  if (typeof value !== 'string') throw new HttpError(400, 'INVALID_CATEGORY', `${field}必须是文字`)
+  const name = value.trim()
+  if (name.length === 0) throw new HttpError(400, 'INVALID_CATEGORY', `${field}不能为空`)
+  if (name.length > 32) throw new HttpError(400, 'INVALID_CATEGORY', `${field}最多 32 个字符`)
+  if (/[\u0000-\u001f\u007f]/.test(name)) throw new HttpError(400, 'INVALID_CATEGORY', `${field}不能包含换行或控制字符`)
+  const reserved = ['未分类', 'uncategorized', 'ungrouped']
+  if (reserved.includes(name.toLocaleLowerCase())) {
+    throw new HttpError(400, 'INVALID_CATEGORY', '“未分类”是保留名称，请换一个名称')
+  }
+  return name
+}
+
+function parseModelUpdate(value: unknown): ModelUpdateRequest {
+  const body = asObject(value)
+  const request: ModelUpdateRequest = { id: requiredString(body, 'id') }
+  if (body.name !== undefined) request.name = parseDisplayName(body.name)
+  if (body.category !== undefined) {
+    if (body.category === null) request.category = null
+    else {
+      const raw = typeof body.category === 'string' ? body.category.trim() : ''
+      request.category = raw === '' ? null : parseCategoryLabel(body.category, '分类名称')
+    }
+  }
+  if (body.showInSelector !== undefined) {
+    if (typeof body.showInSelector !== 'boolean') {
+      throw new HttpError(400, 'INVALID_REQUEST', '“在模型选择器中显示”必须是布尔值')
+    }
+    request.showInSelector = body.showInSelector
+  }
+  if (body.reasoningDefault !== undefined) {
+    const level = normalizeReasoningLevel(body.reasoningDefault)
+    if (level === undefined) throw new HttpError(400, 'INVALID_REASONING_LEVEL', '思考档位必须是 off、low、medium 或 high')
+    request.reasoningDefault = level
+  }
+  return request
+}
+
+function parseCategoryAction(value: unknown): CategoryActionRequest {
+  const body = asObject(value)
+  const action = requiredString(body, 'action')
+  if (action === 'create') {
+    return { action: 'create', name: parseCategoryLabel(body.name, '分类名称') }
+  }
+  if (action === 'rename') {
+    return {
+      action: 'rename',
+      from: parseCategoryLabel(body.from, '分类名称'),
+      to: parseCategoryLabel(body.to, '新分类名称'),
+    }
+  }
+  if (action === 'delete') {
+    return { action: 'delete', name: parseCategoryLabel(body.name, '分类名称') }
+  }
+  throw new HttpError(400, 'INVALID_REQUEST', '未知的分类操作')
+}
+
   function parseImportRequest(value: unknown): ImportRequest {
     const body = asObject(value)
     const request: ImportRequest = { path: requiredString(body, 'path') }
@@ -241,6 +314,7 @@ export function createApiHandler(deps: ApiDependencies): (req: IncomingMessage, 
       dataDir: deps.config.resolvedDataDir,
       runtime,
       hardware,
+      categories: deps.store.listCategories(),
       models: deps.store.list().map(model => modelView(model, deps.runtime)),
       downloads: deps.downloads.list(),
     }
@@ -286,6 +360,54 @@ export function createApiHandler(deps: ApiDependencies): (req: IncomingMessage, 
     })
     await deps.notifyModelsChanged()
     return { message: removed?.managed ? `已删除「${model.name}」及其权重文件` : `已从列表移除「${model.name}」（本机文件仍保留在原处）` }
+  }
+
+  async function handleModelUpdate(request: ModelUpdateRequest): Promise<ActionResult> {
+    const model = deps.store.get(request.id)
+    if (model === undefined) throw new HttpError(404, 'MODEL_NOT_FOUND', '找不到这个本地模型')
+    if (request.category !== undefined && request.category !== null
+      && !deps.store.listCategories().includes(request.category)) {
+      throw new HttpError(400, 'CATEGORY_NOT_FOUND', `分类「${request.category}」不存在，请先创建`)
+    }
+    if (request.reasoningDefault !== undefined && !supportsReasoning(model)) {
+      throw new HttpError(400, 'REASONING_UNSUPPORTED', '这个模型不提供思考档位')
+    }
+    const patch: Partial<InstalledModel> = {}
+    if (request.name !== undefined) patch.name = request.name
+    if (request.category !== undefined) patch.category = request.category === null ? undefined : request.category
+    if (request.showInSelector !== undefined) patch.showInSelector = request.showInSelector
+    if (request.reasoningDefault !== undefined) patch.reasoningDefault = request.reasoningDefault
+    const updated = await deps.store.update(model.id, patch)
+    if (updated === undefined) throw new HttpError(404, 'MODEL_NOT_FOUND', '找不到这个本地模型')
+    await deps.notifyModelsChanged()
+    return { message: `已更新「${updated.name}」的设置`, model: modelView(updated, deps.runtime) }
+  }
+
+  async function handleCategoryAction(request: CategoryActionRequest): Promise<ActionResult> {
+    const categories = deps.store.listCategories()
+    const sameName = (left: string, right: string): boolean => left.toLocaleLowerCase() === right.toLocaleLowerCase()
+    if (request.action === 'create') {
+      if (categories.some(name => sameName(name, request.name))) {
+        throw new HttpError(409, 'CATEGORY_EXISTS', `已经有名为「${request.name}」的分类了`)
+      }
+      await deps.store.addCategory(request.name)
+      await deps.notifyModelsChanged()
+      return { message: `已添加分类「${request.name}」` }
+    }
+    if (request.action === 'rename') {
+      if (!categories.includes(request.from)) throw new HttpError(404, 'CATEGORY_NOT_FOUND', '找不到要改名的分类')
+      if (request.from === request.to) return { message: '分类名称没有变化' }
+      if (categories.some(name => name !== request.from && sameName(name, request.to))) {
+        throw new HttpError(409, 'CATEGORY_EXISTS', `已经有名为「${request.to}」的分类了`)
+      }
+      await deps.store.renameCategory(request.from, request.to)
+      await deps.notifyModelsChanged()
+      return { message: `分类已改名为「${request.to}」` }
+    }
+    if (!categories.includes(request.name)) throw new HttpError(404, 'CATEGORY_NOT_FOUND', '找不到要删除的分类')
+    await deps.store.deleteCategory(request.name)
+    await deps.notifyModelsChanged()
+    return { message: `已删除分类「${request.name}」，其中的模型已移到「未分类」` }
   }
 
   return async function handleApi(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -334,6 +456,16 @@ export function createApiHandler(deps: ApiDependencies): (req: IncomingMessage, 
       }
       if (endpoint === 'models/action') {
         const result = await handleModelAction(parseModelAction(body))
+        sendJson(res, 200, { ok: true, data: result } satisfies ApiOk<ActionResult>)
+        return
+      }
+      if (endpoint === 'models/update') {
+        const result = await handleModelUpdate(parseModelUpdate(body))
+        sendJson(res, 200, { ok: true, data: result } satisfies ApiOk<ActionResult>)
+        return
+      }
+      if (endpoint === 'categories/action') {
+        const result = await handleCategoryAction(parseCategoryAction(body))
         sendJson(res, 200, { ok: true, data: result } satisfies ApiOk<ActionResult>)
         return
       }
