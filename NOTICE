@@ -7,6 +7,11 @@ ModelScope, the llama.cpp project, or any model publisher. Names of model
 families and services are used only to identify them; all trademarks remain
 the property of their respective owners.
 
+Source labels shown in the model library (publisher, original model vendor,
+and Official / Third-party) are informational, rule-based hints. They are not
+a certification, endorsement or quality rating, and do not imply any
+partnership with or verification by the named vendor or by this project.
+
 No model weights or vision projectors (`mmproj`) are distributed in this
 repository or in its npm package. Models are downloaded directly from Hugging
 Face or ModelScope only when a user chooses to download one, and remain

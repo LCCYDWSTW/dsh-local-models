@@ -27,7 +27,11 @@ import {
   formatEta,
   formatSpeed,
   isVisionInstalled,
+  modelVendorOf,
   modelStatusTone,
+  publisherKindOf,
+  publisherOf,
+  showModelVendor,
   type TabId,
 } from './pure'
 import {
@@ -222,7 +226,14 @@ function ModelCard({
   const startDisabled = !canStart || busy || confirming
   const startTitle = !runtimeAvailable ? t('installed.runtimeMissingHint') : undefined
   const origin = t(ORIGIN_LABEL_KEYS[model.source] ?? 'installed.source.local')
-  const subParts = [origin, model.quant, model.params, model.vendor].filter((part): part is string => typeof part === 'string' && part.length > 0)
+  const publisher = publisherOf(model)
+  const kind = publisherKindOf(model)
+  const modelVendor = modelVendorOf(model)
+  const showVendor = showModelVendor(model)
+  // Repository provenance replaces the legacy mixed `vendor` label; imports
+  // without provenance keep showing whatever vendor metadata they have.
+  const legacyVendor = publisher.length === 0 && modelVendor.length === 0 ? model.vendor : undefined
+  const subParts = [origin, model.quant, model.params, legacyVendor].filter((part): part is string => typeof part === 'string' && part.length > 0)
   const size = model.sizeBytes > 0
     ? model.sizeBytes
     : model.files.reduce((sum, file) => sum + (Number.isFinite(file.sizeBytes) ? file.sizeBytes : 0), 0)
@@ -250,6 +261,22 @@ function ModelCard({
         ? <p className="lm-modelDesc">{model.description}</p>
         : null}
       <div className="lm-modelMeta">
+        {publisher.length > 0
+          ? <span className="lm-badge lm-badgeBrand" title={t('catalog.origin.publisherTitle')}>{publisher}</span>
+          : null}
+        {kind === 'official'
+          ? <span className="lm-badge lm-badgeOfficial" title={t('catalog.origin.officialTitle')}>{t('catalog.origin.official')}</span>
+          : null}
+        {kind === 'community'
+          ? <span className="lm-badge lm-badgeCommunity" title={t('catalog.origin.communityTitle')}>{t('catalog.origin.community')}</span>
+          : null}
+        {showVendor
+          ? (
+            <span className="lm-metaChip" title={t('catalog.origin.vendorTitle')}>
+              {t('catalog.origin.vendor', { vendor: modelVendor })}
+            </span>
+          )
+          : null}
         {vision
           ? (
             <span className="lm-badge lm-badgeVision" title={t('installed.visionHint')}>

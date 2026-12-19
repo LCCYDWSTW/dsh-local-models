@@ -1,15 +1,16 @@
 /**
  * "Model library" tab: source switcher, debounced search with cancellation,
- * vendor chips, result cards, and the repository detail view with quantization
- * rows. Starting a download hands off to the page, which moves to Installed.
+ * publisher filter, origin badges, result cards, and the repository detail view
+ * with quantization rows. Starting a download hands off to the page, which
+ * moves to Installed.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { CatalogModel, QuantVariant, RepoDetail, SearchResult } from '../shared/contracts'
+import type { CatalogModel, HardwareInfo, QuantVariant, RepoDetail, SearchResult } from '../shared/contracts'
 import { api, errorMessage } from './api'
 import { SOURCE_LABEL_KEYS, type Translate } from './locales'
 import {
-  filterByVendor,
   catalogPageUrl,
+  filterByPublisher,
   formatBytes,
   formatCount,
   formatDate,
@@ -17,9 +18,14 @@ import {
   isGatedError,
   isHttpUrl,
   isVisionCatalog,
+  machineMemoryFit,
+  modelVendorOf,
+  publisherKindOf,
+  publisherOf,
   SEARCH_DEBOUNCE_MS,
+  showModelVendor,
   SOURCES,
-  uniqueVendors,
+  uniquePublishers,
   type SourceId,
   type TabId,
 } from './pure'
@@ -35,6 +41,9 @@ import {
   IconSpark,
   QuantList,
   StateBlock,
+  fitNeedText,
+  fitNoteText,
+  fitWarnTitle,
 } from './ui'
 
 interface CatalogViewProps {
@@ -42,6 +51,8 @@ interface CatalogViewProps {
   notify: (kind: 'success' | 'error' | 'info', text: string) => void
   switchTab: (tab: TabId) => void
   refresh: () => Promise<unknown>
+  /** Hardware facts for the minimum-memory hint; omitted means no hint. */
+  hardware?: HardwareInfo
 }
 
 interface DetailTarget {
@@ -53,8 +64,8 @@ interface DetailTarget {
 
 type LoadStatus = 'loading' | 'ready' | 'error'
 
-function mergeVendors(current: readonly string[], items: readonly CatalogModel[]): string[] {
-  return uniqueVendors([...current.map(vendor => ({ vendor })), ...items])
+function mergePublishers(current: readonly string[], items: readonly CatalogModel[]): string[] {
+  return uniquePublishers([...current.map(publisher => ({ publisher })), ...items])
 }
 
 function SkeletonGrid() {
@@ -74,9 +85,24 @@ function SkeletonGrid() {
 }
 
 /** One result card. Kept as a button so Enter and Space activate it for free. */
-function ResultCard({ item, t, onOpen }: { item: CatalogModel; t: Translate; onOpen: () => void }) {
+function ResultCard({
+  item,
+  t,
+  onOpen,
+  hardware,
+}: {
+  item: CatalogModel
+  t: Translate
+  onOpen: () => void
+  hardware?: HardwareInfo
+}) {
   const title = item.name.length > 0 ? item.name : item.repoId
   const showRepo = item.repoId.length > 0 && item.repoId !== title
+  const publisher = publisherOf(item)
+  const kind = publisherKindOf(item)
+  const modelVendor = modelVendorOf(item)
+  const showVendor = showModelVendor(item)
+  const fit = machineMemoryFit(item.sizeBytes, hardware)
   return (
     <button type="button" className="lm-result" onClick={onOpen}>
       <span className="lm-resultTop">
@@ -88,8 +114,21 @@ function ResultCard({ item, t, onOpen }: { item: CatalogModel; t: Translate; onO
         ? <span className="lm-resultDesc">{item.description}</span>
         : null}
       <span className="lm-resultMeta">
-        {item.vendor !== undefined && item.vendor.length > 0
-          ? <span className="lm-badge lm-badgeBrand">{item.vendor}</span>
+        {publisher.length > 0
+          ? <span className="lm-badge lm-badgeBrand" title={t('catalog.origin.publisherTitle')}>{publisher}</span>
+          : null}
+        {kind === 'official'
+          ? <span className="lm-badge lm-badgeOfficial" title={t('catalog.origin.officialTitle')}>{t('catalog.origin.official')}</span>
+          : null}
+        {kind === 'community'
+          ? <span className="lm-badge lm-badgeCommunity" title={t('catalog.origin.communityTitle')}>{t('catalog.origin.community')}</span>
+          : null}
+        {showVendor
+          ? (
+            <span className="lm-metaChip" title={t('catalog.origin.vendorTitle')}>
+              {t('catalog.origin.vendor', { vendor: modelVendor })}
+            </span>
+          )
           : null}
         {isVisionCatalog(item)
           ? (
@@ -103,6 +142,13 @@ function ResultCard({ item, t, onOpen }: { item: CatalogModel; t: Translate; onO
           : null}
         {item.sizeBytes !== undefined && item.sizeBytes > 0
           ? <span className="lm-metaChip" title={t('catalog.detail.size')}>{formatBytes(item.sizeBytes)}</span>
+          : null}
+        {fit !== undefined && fit.tooLarge
+          ? (
+            <span className="lm-fitChip lm-fitChipWarn" title={fitWarnTitle(t, fit)}>
+              <IconAlert size={11} />{fitNeedText(t, fit)}
+            </span>
+          )
           : null}
         {item.license !== undefined && item.license.length > 0
           ? <span className="lm-metaChip" title={t('catalog.detail.license')}>{item.license}</span>
@@ -130,13 +176,18 @@ function ResultCard({ item, t, onOpen }: { item: CatalogModel; t: Translate; onO
 }
 
 /** Detail card shared by the library and the repository lookup. */
-export function DetailHeader({ detail, t }: { detail: RepoDetail; t: Translate }) {
+export function DetailHeader({ detail, t, hardware }: { detail: RepoDetail; t: Translate; hardware?: HardwareInfo }) {
   const model = detail.model
   const title = model.name.length > 0 ? model.name : model.repoId
   const pageUrl = detail.pageUrl
   const licenseUrl = model.licenseUrl
+  const publisher = publisherOf(model)
+  const kind = publisherKindOf(model)
+  const modelVendor = modelVendorOf(model)
+  const showVendor = showModelVendor(model)
+  const fit = machineMemoryFit(model.sizeBytes, hardware)
   const tags: string[] = []
-  if (model.family !== undefined && model.family.length > 0 && model.family !== model.vendor) tags.push(model.family)
+  if (model.family !== undefined && model.family.length > 0 && model.family !== modelVendor) tags.push(model.family)
   if (Array.isArray(model.tags)) {
     for (const tag of model.tags) {
       if (typeof tag === 'string' && tag.length > 0 && tag.length <= 28 && !tags.includes(tag)) tags.push(tag)
@@ -156,8 +207,21 @@ export function DetailHeader({ detail, t }: { detail: RepoDetail; t: Translate }
         ? <p className="lm-detailDesc">{model.description}</p>
         : null}
       <div className="lm-detailMeta">
-        {model.vendor !== undefined && model.vendor.length > 0
-          ? <span className="lm-badge lm-badgeBrand">{model.vendor}</span>
+        {publisher.length > 0
+          ? <span className="lm-badge lm-badgeBrand" title={t('catalog.origin.publisherTitle')}>{publisher}</span>
+          : null}
+        {kind === 'official'
+          ? <span className="lm-badge lm-badgeOfficial" title={t('catalog.origin.officialTitle')}>{t('catalog.origin.official')}</span>
+          : null}
+        {kind === 'community'
+          ? <span className="lm-badge lm-badgeCommunity" title={t('catalog.origin.communityTitle')}>{t('catalog.origin.community')}</span>
+          : null}
+        {showVendor
+          ? (
+            <span className="lm-metaChip" title={t('catalog.origin.vendorTitle')}>
+              {t('catalog.origin.vendor', { vendor: modelVendor })}
+            </span>
+          )
           : null}
         {vision
           ? (
@@ -171,6 +235,17 @@ export function DetailHeader({ detail, t }: { detail: RepoDetail; t: Translate }
           : null}
         {model.sizeBytes !== undefined && model.sizeBytes > 0
           ? <span className="lm-metaChip" title={t('catalog.detail.size')}>{formatBytes(model.sizeBytes)}</span>
+          : null}
+        {fit !== undefined
+          ? (
+            <span
+              className={`lm-fitChip${fit.tooLarge ? ' lm-fitChipWarn' : ''}`}
+              title={fit.tooLarge ? fitWarnTitle(t, fit) : t('catalog.fit.estimateHint')}
+            >
+              {fit.tooLarge ? <IconAlert size={11} /> : null}
+              {fitNeedText(t, fit)}
+            </span>
+          )
           : null}
         <span className="lm-metaChip" title={t('catalog.detail.license')}>
           {model.license !== undefined && model.license.length > 0 ? model.license : t('catalog.detail.unknownLicense')}
@@ -188,6 +263,17 @@ export function DetailHeader({ detail, t }: { detail: RepoDetail; t: Translate }
           ? <span className="lm-metaStat">{t('catalog.detail.updated', { date: updated })}</span>
           : null}
       </div>
+      {fit !== undefined && fit.tooLarge
+        ? (
+          <p className="lm-fitNote">
+            <span className="lm-fitNoteIcon" aria-hidden="true"><IconAlert size={12} /></span>
+            <span>{fitNoteText(t, fit)}</span>
+          </p>
+        )
+        : null}
+      {(publisher.length > 0 || kind !== undefined || showVendor)
+        ? <p className="lm-originNote">{t('catalog.origin.legend')}</p>
+        : null}
       {vision
         ? (
           <p className="lm-visionLine">
@@ -224,11 +310,11 @@ export function DetailHeader({ detail, t }: { detail: RepoDetail; t: Translate }
 }
 
 /** The Library tab. */
-export function CatalogView({ t, notify, switchTab, refresh }: CatalogViewProps) {
+export function CatalogView({ t, notify, switchTab, refresh, hardware }: CatalogViewProps) {
   const [source, setSource] = useState<SourceId>('curated')
   const [query, setQuery] = useState('')
   const [debouncedQuery, setDebouncedQuery] = useState('')
-  const [vendor, setVendor] = useState<string | null>(null)
+  const [publisher, setPublisher] = useState<string | null>(null)
   const [items, setItems] = useState<CatalogModel[]>([])
   const [page, setPage] = useState(1)
   const [hasMore, setHasMore] = useState(false)
@@ -237,7 +323,7 @@ export function CatalogView({ t, notify, switchTab, refresh }: CatalogViewProps)
   const [error, setError] = useState<unknown>(null)
   const [loadingMore, setLoadingMore] = useState(false)
   const [retryTick, setRetryTick] = useState(0)
-  const [vendors, setVendors] = useState<Record<SourceId, string[]>>({ curated: [], huggingface: [], modelscope: [] })
+  const [publishers, setPublishers] = useState<Record<SourceId, string[]>>({ curated: [], huggingface: [], modelscope: [] })
   const [detailFor, setDetailFor] = useState<DetailTarget | null>(null)
   const [detail, setDetail] = useState<RepoDetail | null>(null)
   const [detailStatus, setDetailStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
@@ -276,7 +362,7 @@ export function CatalogView({ t, notify, switchTab, refresh }: CatalogViewProps)
     api.search({
       source,
       ...(debouncedQuery.length > 0 ? { query: debouncedQuery } : {}),
-      ...(vendor !== null ? { vendor } : {}),
+      ...(publisher !== null ? { vendor: publisher } : {}),
       page: 1,
       limit: 12,
     }, controller.signal).then((result: SearchResult) => {
@@ -289,9 +375,9 @@ export function CatalogView({ t, notify, switchTab, refresh }: CatalogViewProps)
       // A fresh, unfiltered search replaces the publisher list so names from
       // older queries do not pile up. A publisher-filtered search keeps the
       // choices that produced the filter so the select stays usable.
-      setVendors(previous => ({
+      setPublishers(previous => ({
         ...previous,
-        [source]: vendor === null ? mergeVendors([], result.items) : mergeVendors(previous[source], result.items),
+        [source]: publisher === null ? mergePublishers([], result.items) : mergePublishers(previous[source], result.items),
       }))
     }).catch((failure: unknown) => {
       if (isAbortError(failure) || seq !== searchSeq.current) return
@@ -299,7 +385,7 @@ export function CatalogView({ t, notify, switchTab, refresh }: CatalogViewProps)
       setStatus('error')
     })
     return () => controller.abort()
-  }, [source, debouncedQuery, vendor, retryTick])
+  }, [source, debouncedQuery, publisher, retryTick])
 
   useEffect(() => {
     mounted.current = true
@@ -319,14 +405,14 @@ export function CatalogView({ t, notify, switchTab, refresh }: CatalogViewProps)
   const clearFilters = useCallback(() => {
     setQuery('')
     setDebouncedQuery('')
-    setVendor(null)
+    setPublisher(null)
   }, [])
 
   const changeSource = useCallback((next: SourceId) => {
     if (next === source) return
     setSource(next)
-    setVendor(null)
-    setVendors(previous => ({ ...previous, [next]: [] }))
+    setPublisher(null)
+    setPublishers(previous => ({ ...previous, [next]: [] }))
   }, [source])
 
   const loadMore = useCallback(() => {
@@ -338,7 +424,7 @@ export function CatalogView({ t, notify, switchTab, refresh }: CatalogViewProps)
     api.search({
       source,
       ...(debouncedQuery.length > 0 ? { query: debouncedQuery } : {}),
-      ...(vendor !== null ? { vendor } : {}),
+      ...(publisher !== null ? { vendor: publisher } : {}),
       page: nextPage,
       limit: 12,
     }).then((result: SearchResult) => {
@@ -350,8 +436,8 @@ export function CatalogView({ t, notify, switchTab, refresh }: CatalogViewProps)
       setPage(result.page > 0 ? result.page : nextPage)
       setHasMore(result.hasMore)
       if (result.note !== undefined) setNote(result.note)
-      if (vendor === null) {
-        setVendors(previous => ({ ...previous, [source]: mergeVendors(previous[source], result.items) }))
+      if (publisher === null) {
+        setPublishers(previous => ({ ...previous, [source]: mergePublishers(previous[source], result.items) }))
       }
     }).catch((failure: unknown) => {
       if (isAbortError(failure) || !mounted.current || seq !== searchSeq.current) return
@@ -360,7 +446,7 @@ export function CatalogView({ t, notify, switchTab, refresh }: CatalogViewProps)
       loadingMoreRef.current = false
       if (mounted.current && seq === searchSeq.current) setLoadingMore(false)
     })
-  }, [source, debouncedQuery, vendor, page, hasMore, status, notify, t])
+  }, [source, debouncedQuery, publisher, page, hasMore, status, notify, t])
 
   const loadDetail = useCallback((target: DetailTarget) => {
     detailAbort.current?.abort()
@@ -433,11 +519,11 @@ export function CatalogView({ t, notify, switchTab, refresh }: CatalogViewProps)
     }
   }, [detail, detailBusyKey, notify, refresh, switchTab, t])
 
-  const storedVendors = vendors[source]
-  const sourceVendors = vendor !== null && !storedVendors.includes(vendor)
-    ? [vendor, ...storedVendors]
-    : storedVendors
-  const showVendorFilter = vendor !== null || sourceVendors.length > 1
+  const storedPublishers = publishers[source]
+  const sourcePublishers = publisher !== null && !storedPublishers.includes(publisher)
+    ? [publisher, ...storedPublishers]
+    : storedPublishers
+  const showPublisherFilter = publisher !== null || sourcePublishers.length > 1
 
   if (detailFor !== null) {
     return (
@@ -497,7 +583,7 @@ export function CatalogView({ t, notify, switchTab, refresh }: CatalogViewProps)
             : detail !== null
               ? (
                 <>
-                  <DetailHeader detail={detail} t={t} />
+                  <DetailHeader detail={detail} t={t} hardware={hardware} />
                   {detail.note !== undefined && detail.note.length > 0 ? <p className="lm-note">{detail.note}</p> : null}
                   {detail.model.gated === true
                     ? (
@@ -519,6 +605,7 @@ export function CatalogView({ t, notify, switchTab, refresh }: CatalogViewProps)
                     variants={detail.variants}
                     gated={detail.model.gated === true}
                     busyKey={detailBusyKey}
+                    hardware={hardware}
                     onDownload={variant => { void download(variant) }}
                   />
                 </>
@@ -582,7 +669,7 @@ export function CatalogView({ t, notify, switchTab, refresh }: CatalogViewProps)
             ? t('catalog.source.hint.curated')
             : t('catalog.source.hint.live')}
         </p>
-        {showVendorFilter
+        {showPublisherFilter
           ? (
             <div className="lm-filterRow lm-vendorRow">
               <label className="lm-filterLabel" htmlFor="lm-vendor-filter">{t('catalog.vendor.label')}</label>
@@ -590,17 +677,18 @@ export function CatalogView({ t, notify, switchTab, refresh }: CatalogViewProps)
                 id="lm-vendor-filter"
                 className="lm-select lm-vendorSelect"
                 aria-label={t('catalog.vendor.label')}
-                value={vendor ?? ''}
-                onChange={event => setVendor(event.target.value === '' ? null : event.target.value)}
+                value={publisher ?? ''}
+                onChange={event => setPublisher(event.target.value === '' ? null : event.target.value)}
               >
                 <option value="">{t('catalog.vendor.all')}</option>
-                {sourceVendors.map(option => (
+                {sourcePublishers.map(option => (
                   <option key={option} value={option}>{option}</option>
                 ))}
               </select>
             </div>
           )
           : null}
+        <p className="lm-originNote">{t('catalog.origin.legend')}</p>
       </div>
 
       {status === 'loading'
@@ -626,7 +714,7 @@ export function CatalogView({ t, notify, switchTab, refresh }: CatalogViewProps)
             </StateBlock>
           )
           : (() => {
-            const visible = filterByVendor(items, vendor)
+            const visible = filterByPublisher(items, publisher)
             if (visible.length === 0) {
               return (
                 <StateBlock
@@ -634,7 +722,7 @@ export function CatalogView({ t, notify, switchTab, refresh }: CatalogViewProps)
                   title={t('catalog.empty.title')}
                   body={t('catalog.empty.body')}
                 >
-                  {(query.length > 0 || vendor !== null)
+                  {(query.length > 0 || publisher !== null)
                     ? (
                       <button type="button" className="lm-btn lm-btnSecondary lm-btnSm" onClick={clearFilters}>
                         {t('catalog.empty.reset')}
@@ -659,6 +747,7 @@ export function CatalogView({ t, notify, switchTab, refresh }: CatalogViewProps)
                       key={`${item.source}:${item.repoId}`}
                       item={item}
                       t={t}
+                      hardware={hardware}
                       onOpen={() => openDetail(item)}
                     />
                   ))}

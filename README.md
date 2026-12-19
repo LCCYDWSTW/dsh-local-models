@@ -11,7 +11,7 @@ Local GGUF models for DeepSeek Harness: search, download, run, and chat with the
 
 ## What it is
 
-`dsh-local-models` adds a **Settings → Local models** page to [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) and a native DSH LLM provider called `local-models`. From that page you can search a pinned curated list, Hugging Face or ModelScope, download a GGUF quantization with resume and checksum verification, import an existing `.gguf` file, and start or stop a model on a llama.cpp `llama-server` runtime managed by the plugin. Since **1.1.0** it also runs **local vision GGUF models**: a model paired with a vision projector (`mmproj`) can accept image attachments in a normal DSH conversation and answer them on this machine.
+`dsh-local-models` adds a **Settings → Local models** page to [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) and a native DSH LLM provider called `local-models`. From that page you can search a pinned curated list, Hugging Face or ModelScope, download a GGUF quantization with resume and checksum verification, import an existing `.gguf` file, and start or stop a model on a llama.cpp `llama-server` runtime managed by the plugin. Since **1.2.0** it also runs **local vision GGUF models**: a model paired with a vision projector (`mmproj`) can accept image attachments in a normal DSH conversation and answer them on this machine.
 
 Installed models are advertised through DSH's own LLM registry, so they show up in the normal model selector in the composer and in the `/model` popup — there is no separate chat window. Prompts and image attachments go only to the local runtime: no cloud API key is needed for a local model, and the plugin sends no telemetry.
 
@@ -21,7 +21,9 @@ The plugin is a DSH **bundle**: the Host half registers the LLM adapter and the 
 
 - **Settings page** — *Model library*, *Installed* and *Add model* tabs, live engine/hardware status, task progress, bilingual (Chinese/English) copy and light/dark-aware styling.
 - **Curated catalog** — ten pinned GGUF models covering text and vision: Qwen, DeepSeek, Llama, Gemma, Mistral, Phi, gpt-oss, plus two `ggml-org` vision models (`Qwen2.5-VL-3B-Instruct`, `SmolVLM-256M-Instruct`). Three models are under 1 GB at their recommended quantization; the two vision entries include their paired `mmproj` projector in the shown size. Every curated file is pinned to a commit, byte size and SHA-256, and each curated entry locks both a Hugging Face and a ModelScope source (sizes and hashes must agree). If the first source fails, the download automatically tries the other one.
-- **Live discovery** — search public Hugging Face and ModelScope repositories (text and vision: GGUF repos in the `image-text-to-text` / `visual-question-answering` pipelines are accepted), inspect a repository and its GGUF files, group quantizations (including multi-part shards, with a vision variant listing and counting its auto-paired `mmproj`), filter the current results by publisher in a compact dropdown, and see license metadata before downloading. *Vision* badges mark image-capable models, and the hint under the source selector explains that online results are public repositories whose publisher is the uploader (author or organisation), not necessarily the original model vendor.
+- **Live discovery** — search public Hugging Face and ModelScope repositories (text and vision: GGUF repos in the `image-text-to-text` / `visual-question-answering` pipelines are accepted), inspect a repository and its GGUF files, group quantizations (including multi-part shards, with a vision variant listing and counting its auto-paired `mmproj`), filter the current results by publisher in a compact dropdown, and see license metadata before downloading. Results and details show the **publisher** (repository owner) plus an **Official** or **Third-party** badge and the original model vendor when it differs; a short legend explains the distinction. See [How to tell official, third-party and community uploads](#how-to-tell-official-third-party-and-community-uploads).
+- **Source provenance (1.2.0)** — every catalog result is classified into an original model vendor (`modelVendor`), a repository publisher (`publisher`, the owner/upload account), and a publisher kind: `official` only when the owner is that vendor's recognized official account, otherwise `community` (third-party quantizers, labs, individuals, and unrecognized brands). The Publisher dropdown filters by repository owner for every source. These are built-in recognition rules, not platform certification or a quality rating. *Vision* badges remain a separate, capability-only signal.
+- **Minimum memory hint (1.2.0)** — catalog cards, details and every quantization row show a lower-bound estimate based on file size (including a paired `mmproj`): `sizeBytes + max(sizeBytes × 0.15, 768 MiB)`, compared against the machine's VRAM (or system RAM when no VRAM is reported). Oversized choices get a warning chip, but nothing is blocked or changed.
 - **Safe, resumable downloads** — one queue, persisted across restarts, HTTP `Range` resume (`206` is validated, a `200` restarts only that file), pause/resume/cancel/retry/dismiss, size + SHA-256 + `GGUF` header checks, manual redirect following with per-origin auth, and a direct-URL mode with optional SHA-256. A vision variant is a multi-file download: the main model and its paired `mmproj` are downloaded, verified and installed together.
 - **Managed llama.cpp runtime** — one-click install of the pinned official llama.cpp release **b13146** for Windows x64, Linux x64 and macOS arm64/x64: manifest-pinned asset URLs, byte length and SHA-256 checked before extraction, path-safe zip/tar.gz extraction, staged atomic replacement and no admin rights. An existing `llama-server` (detected or configured) can be used instead; build b12823 drove the verified load/chat run, and build b13146 was installed and checked with `--version`.
 - **Router lifecycle** — a single lazily started `llama-server` router serves all installed models; start/stop a model, reload the preset after changes, load on first chat use, poll state, and release VRAM deterministically (including the whole child process tree).
@@ -38,13 +40,14 @@ The plugin is a DSH **bundle**: the Host half registers the LLM adapter and the 
 - **Node.js ≥ 22.19** is required by the package; the CI workflow and the verified build use **Node 24**.
 - A 64-bit platform covered by the runtime installer (see the table below), or a compatible `llama-server` you install yourself.
 - **pnpm** for installing the plugin from the CLI (DSH Desktop/Web's Plugins page uses the package manager supplied by DSH).
-- **GGUF text models** and **vision GGUF models with a paired `mmproj` projector** are supported (architectures supported by llama.cpp). Audio/video input, image editing or generation, training and fine-tuning are out of scope for 1.1.0.
+- **GGUF text models** and **vision GGUF models with a paired `mmproj` projector** are supported (architectures supported by llama.cpp). Audio/video input, image editing or generation, training and fine-tuning are out of scope for 1.2.0.
 
 **Tested in a real app**
 
 - **Windows 11 x64 + NVIDIA GeForce RTX 4060 Laptop GPU (8 GB VRAM)** with DSH Desktop 0.3.0-rc.3, exercised through the real plugin API: the plugin was installed from an absolute local directory and enabled; the *Local models* settings section registered live; the curated catalog exposed all 10 entries; a real ModelScope search succeeded; a local Qwen3-1.7B GGUF was imported by reference and went through start → chat → stop on the managed `llama-server` router (build b12823); the curated Qwen2.5-0.5B-Instruct download (491 MB) was fetched through the ModelScope fallback and passed the size, SHA-256 and GGUF checks; pause/resume and mode switching worked; deleting an external import kept the original file, and re-importing it worked. The pinned b13146 runtime installed successfully and passed its `--version` check; it was not used for a chat run. **b12823** (`$DSH_HOME/tools/llama-b12823`) drove the actual load/chat run, while **b13146** (`<dataDir>/runtime/llama-b13146`) was installed and verified with `--version`.
 - **Real vision inference (SmolVLM only)** — on the same Windows 11 + RTX 4060 8 GB machine, build **b12823** loaded `SmolVLM-256M-Instruct-Q8_0.gguf` together with `mmproj-SmolVLM-256M-Instruct-Q8_0.gguf` through the real runtime preset (`mmproj = …`) and `POST /v1/chat/completions`. A red-background image showing **42** was answered with **“42”** and its background with **“Red”**; plain-text chat also worked. After loading, about **393 MiB** of VRAM was in use (Windows Task Manager), returning to about **10 MiB** after unload. **Qwen2.5-VL-3B-Instruct was not run on real hardware this round** — only its metadata and files are pinned on both hubs in the same format.
-- The automated suite runs offline against local mock servers (plus opt-in real-runtime integration tests that need real GGUF models and `llama-server`). On that Windows machine, with all optional real models configured, the full local suite passed **165/165 tests** — including the text runtime integration and the new SmolVLM real-image integration (`tests/vision.test.ts`: DSH adapter → attachment reader → real llama-server with `mmproj`). In CI, where no test models are configured, both real-runtime integration tests are skipped: **163 passed + 2 skipped**.
+- **Source classification on real search results** — the reported `Qwen4-35B-A3B` case was re-checked against live search: repositories from `unsloth`, `ggml-org`, `strata-engine`, `liu19750505`, `ISTA-DASLab` and `ukisai` were classified as `modelVendor: Qwen` with `publisherKind: community`; only a `Qwen/...` owner would be `official`. Similarly `unsloth/gemma-3-1b-it-GGUF` → Google/community, `google/gemma…` → official, `ggml-org/SmolVLM…` → Hugging Face/community, `HuggingFaceTB/SmolVLM…` → official. Of the 10 curated entries only the two `Qwen/...` ones are `official`; the other eight are `community`.
+- The automated suite runs offline against local mock servers (plus opt-in real-runtime integration tests that need real GGUF models and `llama-server`). On that Windows machine, with all optional real models configured, the full local suite passed **175/175 tests** — including the text runtime integration and the SmolVLM real-image integration (`tests/vision.test.ts`: DSH adapter → attachment reader → real llama-server with `mmproj`). In CI, where no test models are configured, both real-runtime integration tests are skipped: **173 passed + 2 skipped**.
 - The settings UI is covered by client logic/copy tests; no pixel-level, screenshot-by-screenshot visual review is claimed for this release.
 
 **Not verified end-to-end**
@@ -69,19 +72,19 @@ The plugin is a DSH **bundle**: the Host half registers the LLM adapter and the 
 
 ## Installation
 
-> **1.1.0 is distributed through GitHub Releases, not npm.** The release workflow packs the plugin and attaches it to a GitHub Release and needs no npm token. The package is not currently installable by its name from the npm registry.
+> **1.2.0 is distributed through GitHub Releases, not npm.** The release workflow packs the plugin and attaches it to a GitHub Release and needs no npm token. The package is not currently installable by its name from the npm registry.
 
 The install entry point is DSH's own **Plugins** page (DSH 0.3.0-rc.3: sidebar → **Plugins** → **Add plugin**; Chinese UI: 侧边栏「插件」→「添加插件」). The dialog reads the package spec you type and installs it with pnpm, so the plugin becomes a profile dependency of DSH rather than a folder copied by hand.
 
 ### Option A — GitHub Release archive (recommended)
 
 1. Open the [Releases](https://github.com/LCCYDWSTW/dsh-local-models/releases) page and download the release assets:
-   - `dsh-local-models-1.1.0.tgz` — the package produced by `npm pack` (built Host and browser files included);
+   - `dsh-local-models-1.2.0.tgz` — the package produced by `npm pack` (built Host and browser files included);
    - `SHA256SUMS.txt` — the SHA-256 of the archive.
-   Optionally verify it: `sha256sum -c SHA256SUMS.txt` on Linux/macOS, or `Get-FileHash .\dsh-local-models-1.1.0.tgz -Algorithm SHA256` in PowerShell.
+   Optionally verify it: `sha256sum -c SHA256SUMS.txt` on Linux/macOS, or `Get-FileHash .\dsh-local-models-1.2.0.tgz -Algorithm SHA256` in PowerShell.
    Use the release `.tgz` for installation. The automatically generated "Source code" archives are repository snapshots rather than the artifact CI built and verified for this release.
 2. In DSH, open **Plugins** in the sidebar and choose **Add plugin**.
-3. In the package/address field enter the **absolute path** to the downloaded file, for example `C:\Users\you\Downloads\dsh-local-models-1.1.0.tgz` or `/home/you/Downloads/dsh-local-models-1.1.0.tgz`. Choose **Install**.
+3. In the package/address field enter the **absolute path** to the downloaded file, for example `C:\Users\you\Downloads\dsh-local-models-1.2.0.tgz` or `/home/you/Downloads/dsh-local-models-1.2.0.tgz`. Choose **Install**.
 4. DSH inspects the package, installs it (with its single runtime dependency, `fflate`), and offers **Enable now** (立即启用). Enable the bundle. Restart DSH only if the dialog asks you to.
 5. Open **Settings → Local models** (设置 → 本地模型) to confirm the page is there.
 
@@ -103,7 +106,7 @@ Then use **Plugins → Add plugin** and enter the absolute path of that director
 The 0.3.0-rc.3 CLI forwards everything after the profile name to pnpm:
 
 ```powershell
-dsh plugin --profile web add "C:\Users\you\Downloads\dsh-local-models-1.1.0.tgz"
+dsh plugin --profile web add "C:\Users\you\Downloads\dsh-local-models-1.2.0.tgz"
 # or a built checkout directory:
 dsh plugin --profile web add "C:\dev\dsh-local-models"
 ```
@@ -114,11 +117,11 @@ Use the profile you actually boot (a bare `dsh web` boots `web`). For DSH Deskto
 
 - In DSH 0.3.0-rc.3 (Desktop), the plugin is installed and enabled from an **absolute local directory** in the desktop profile, recorded as a `link:` dependency.
 - The 0.3.0-rc.3 plugin manager's Add plugin dialog accepts a package name, a Git address, a tarball, and an absolute local path; its spec parser (which accepts local `.tgz` paths, tarball URLs and Git URLs) was read while writing this guide.
-- **Installing directly from a Git URL was not exercised for 1.1.0.** Registry installation is unavailable because the package is not on npm. For the best-tested route, use Option A's local `.tgz` path or Option B's local directory.
+- **Installing directly from a Git URL was not exercised for 1.2.0.** Registry installation is unavailable because the package is not on npm. For the best-tested route, use Option A's local `.tgz` path or Option B's local directory.
 
 ### Verify and update
 
-- The **Plugins** page should list `dsh-local-models` version 1.1.0, enabled, with the `local-models` row active.
+- The **Plugins** page should list `dsh-local-models` version 1.2.0, enabled, with the `local-models` row active.
 - To update, remove the plugin on the Plugins page and install the new release `.tgz` (or re-add the rebuilt directory). Your models, downloads and runtime live outside the package and survive a reinstall.
 - To uninstall, remove the plugin on the Plugins page. The data directory is **not** deleted automatically — see [Data directory](#data-directory) if you also want to remove weights and runtime.
 
@@ -154,8 +157,18 @@ Other rules the plugin applies:
 
 - **Multi-part models** (`…-00001-of-0000N.gguf` and friends) are grouped into one variant; **all shards are downloaded** and count toward the displayed size. The preset points at the first shard.
 - **Vision projectors (`mmproj`)** are paired automatically with a quantization: one projector per variant, preferring the same quant as the main model, otherwise the order `Q8_0` → `F16` → `BF16` → other known quants. The chosen projector is listed in the variant note and counted in its size; the catalog only auto-selects one (there is no manual projector picker in the UI). MTP heads, `dflash` files and other non-projector auxiliary files are still skipped.
-- A **quantity of memory** rule of thumb: `file size + KV cache + compute buffers + working overhead`, not just the file size. KV cache grows with the configured `contextWindow` and the model's layers/heads; 1.1.0 downloads use the configured `contextWindow` default of 8192. If loading fails or the machine starts swapping, choose a smaller model/quantization or lower `contextWindow` before downloading.
+- A **quantity of memory** rule of thumb: `file size + KV cache + compute buffers + working overhead`, not just the file size. KV cache grows with the configured `contextWindow` and the model's layers/heads; 1.2.0 downloads use the configured `contextWindow` default of 8192. If loading fails or the machine starts swapping, choose a smaller model/quantization or lower `contextWindow` before downloading. The Model library also shows an automatic lower-bound hint — see [Minimum memory estimate](#minimum-memory-estimate).
 - On the verified 8 GB RTX 4060 laptop, Qwen3-1.7B Q4_K_M was the end-to-end test model. Do not assume an 8 B model at Q4 fits in 8 GB VRAM: its file alone is ~5 GB before KV cache and overhead.
+
+### Minimum memory estimate
+
+Since 1.2.0 the Model library shows a **lower-bound** memory estimate for each model and quantization:
+
+- `estimate = sizeBytes + max(sizeBytes × 0.15, 768 MiB)` — the file bytes (a vision variant's size already includes its `mmproj`) plus a KV-cache/compute margin of at least 15% or 768 MiB, whichever is larger.
+- The machine pool is dedicated VRAM when `hardware.vramBytes > 0`, otherwise total system RAM (`totalMemoryBytes`). `tooLarge` means the estimate is strictly greater than that pool.
+- **Where it shows:** a result card shows a warning chip (`Min VRAM ~X` / `Min RAM ~X`) **only when** the estimate exceeds the machine; the detail header always shows the chip when it can be computed and adds a warning sentence when oversized; every quantization row shows the chip, highlighted when oversized. The numbers follow the selected variant's size. Add-model repository views use the same detail header/quantization list.
+- **It is a hint, not a measurement.** It is derived only from file size, so it can be wrong in both directions: it ignores the configured context window, KV-cache growth, image tokens, GPU layers/backend, drivers and other processes. Real usage can be higher; treat the number as a minimum. Nothing is disabled and download/run behaviour is unchanged. If hardware facts are unavailable (or the size is unknown) the hint is omitted.
+- Examples from the verified 8 GB VRAM machine: the 2.77 GB `Qwen2.5-VL-3B-Instruct` variant (including its projector) estimates at about 3.3 GB; `SmolVLM-256M-Instruct` at about 1 GB; the 38–932.9 GB `Qwen4-35B-A3B` results seen in the wild all trigger the warning; a 932.9 GB file estimates at about 999 GB.
 
 ### The bundled curated catalog
 
@@ -174,7 +187,7 @@ Snapshot generated 2026-12-18 (the generated file records the exact timestamp). 
 | Qwen2.5-VL-3B-Instruct | 3B | Apache-2.0 | Q4_K_M + mmproj Q8_0 | 2.77 GB (1,840.5 + 805.6 MiB) |
 | SmolVLM-256M-Instruct | 256M | Apache-2.0 | Q8_0 + mmproj Q8_0 | 0.28 GB (≈266 MiB: 166.9 + 99 MiB) |
 
-The three sub-1 GB entries at the recommended quantization are Qwen2.5-0.5B-Instruct, Gemma 3 1B IT and SmolVLM-256M-Instruct. The last two rows are the vision entries (both from `ggml-org`, each pinned on both hubs); the projector files (`mmproj-Qwen2.5-VL-3B-Instruct-Q8_0.gguf` and `mmproj-SmolVLM-256M-Instruct-Q8_0.gguf`) are included in their sizes. Real-machine image recognition has so far been verified only for SmolVLM-256M (see [Requirements and verified scope](#requirements-and-verified-scope)); Qwen2.5-VL-3B is metadata/file-pinned but not yet image-tested on hardware. The curated list is offline searchable; it is regenerated and pinned by `npm run build:curated` (see [Development](docs/DEVELOPMENT.md)). License identifiers come from the upstream repository metadata; always read the license link shown on the model page before downloading.
+The three sub-1 GB entries at the recommended quantization are Qwen2.5-0.5B-Instruct, Gemma 3 1B IT and SmolVLM-256M-Instruct. The last two rows are the vision entries (both from `ggml-org`, each pinned on both hubs); the projector files (`mmproj-Qwen2.5-VL-3B-Instruct-Q8_0.gguf` and `mmproj-SmolVLM-256M-Instruct-Q8_0.gguf`) are included in their sizes. Real-machine image recognition has so far been verified only for SmolVLM-256M (see [Requirements and verified scope](#requirements-and-verified-scope)); Qwen2.5-VL-3B is metadata/file-pinned but not yet image-tested on hardware. Only the two `Qwen/...` entries are from the model vendor's official account — the other eight are third-party conversions; see [How to tell official, third-party and community uploads](#how-to-tell-official-third-party-and-community-uploads). The curated list is offline searchable; it is regenerated and pinned by `npm run build:curated` (see [Development](docs/DEVELOPMENT.md)). License identifiers come from the upstream repository metadata; always read the license link shown on the model page before downloading.
 
 ## Model sources, licensing and checksums
 
@@ -188,13 +201,13 @@ The three sub-1 GB entries at the recommended quantization are Qwen2.5-0.5B-Inst
 | **Direct URL** | Paste an `http(s)` link to a `.gguf` file. | Optional SHA-256; the plugin always checks the `GGUF` header and the received size when the server reports one. No `Authorization` header is ever added to a user-supplied URL. **Single file only** — it cannot attach a `mmproj`; use a repository download or local import for vision models. |
 | **Local import** | An absolute path to an existing `.gguf` file, plus an optional absolute path to its paired `mmproj` GGUF (`mmprojPath`). | Registered by reference. The extension, `GGUF` header and size are validated for both files; the main file must not be a projector, and the projector name must contain `mmproj` or `projector`. A projector already used by another model, or a main model already imported, is a conflict (no silent upgrade of old records). Nothing is copied or moved. |
 
-The source selector carries a short hint under it: *Curated* is the built-in, verified catalog and works offline; *Hugging Face* and *ModelScope* run live searches over public repositories, where the **publisher** is the author or organisation that uploaded the repository — not necessarily the original model vendor. The **Publisher** dropdown lists only publishers from the current results for the selected source (default option: **All publishers**). A fresh unfiltered search replaces the list instead of accumulating names from earlier queries; switching the source clears both the publisher filter and its choices. With a single publisher and no filter active, the dropdown is hidden. This UI filter uses the existing `vendor` field of the search API.
+The source selector carries a short hint under it: *Curated* is the built-in, verified catalog and works offline; *Hugging Face* and *ModelScope* run live searches over public repositories, where the **publisher** is the author or organisation that uploaded the repository — not necessarily the original model vendor. The **Publisher** dropdown lists only publishers from the current results for the selected source (default option: **All publishers**) and filters by repository owner (the owner segment of `repoId`). A fresh unfiltered search replaces the list instead of accumulating names from earlier queries; switching the source clears both the publisher filter and its choices. With a single publisher and no filter active, the dropdown is hidden. The wire field is still named `vendor` for compatibility; the library's new `publisher` / `modelVendor` / `publisherKind` fields and the Official/Third-party badges are described in [How to tell official, third-party and community uploads](#how-to-tell-official-third-party-and-community-uploads).
 
 When a repository is opened, its files are grouped into quantization variants. For live sources the plugin reads the repository tree at a pinned commit and uses the tree's SHA-256 digests when the source provides them; if no digest is available, the variant notes that integrity cannot be checked beyond size and the `GGUF` header.
 
 Vision repositories are recognized from the upstream task/pipeline metadata and GGUF evidence; their models carry a **Vision** badge and `inputModalities: ['text', 'image']`. For each quantization the plugin auto-pairs exactly one `mmproj` projector (same-quant projector first, then `Q8_0`, `F16`, `BF16`, other known quants), adds it to the variant files with `role: 'mmproj'`, and counts it in the variant and model size. Only a variant with such a paired projector advertises image input; a bare `mmproj` is never a loadable model on its own.
 
-**Gated or private repositories are not downloadable in 1.1.0.** If a repository requires accepting a license or signing in, the page links to the model page instead. Accept the terms and download the file yourself, then use **Add model → Import a local file**.
+**Gated or private repositories are not downloadable in 1.2.0.** If a repository requires accepting a license or signing in, the page links to the model page instead. Accept the terms and download the file yourself, then use **Add model → Import a local file**.
 
 ### Licenses
 
@@ -210,6 +223,30 @@ Vision repositories are recognized from the upstream task/pipeline metadata and 
 - Live repository downloads use the source's per-file SHA-256 when provided; the size and GGUF magic are always checked. For a vision variant, both the main model and its paired `mmproj` pass the same checks and resume independently.
 - The runtime installer verifies the archive's byte size and SHA-256 against the pinned manifest before it extracts anything, restricts redirects to GitHub-owned hosts, and rejects absolute paths, `..`, drive letters and escaping symlinks/hardlinks in archives.
 - Downloads go to `partial/<taskId>/<n>.part` first; a model only appears in the registry after all files pass verification and are moved into `models/<modelId>/`.
+
+## How to tell official, third-party and community uploads
+
+A familiar model name in the search box does not mean the result comes from the model's maker: repositories are created by many different accounts. Since 1.2.0 the library classifies every result on three axes, and the catalog, details and installed-model cards show the result:
+
+| Term | Field | Meaning |
+| --- | --- | --- |
+| **Original model vendor** (原厂) | `modelVendor` | The brand/family that made the model, e.g. `Qwen`, `DeepSeek`, `Google`. Shown only when it can be identified by a built-in rule; never guessed for unknown brands. |
+| **Publisher** (发布者) | `publisher` | The account that owns/uploads the repository — the owner segment of `repoId`. The Publisher dropdown filters by this value for every source. |
+| **Official** (原厂官方) | `publisherKind: 'official'` | The publisher is a recognized official account of that original model vendor (for example `Qwen` for Qwen models or `Google` for Gemma). |
+| **Third-party / community** (第三方/社区) | `publisherKind: 'community'` | Everything else: third-party quantizers, conversion organizations, labs, individual uploads, and vendors the rules do not recognize. |
+
+**The `Qwen4-35B-A3B` search example.** When that query was run against the live hubs, the results came from accounts such as `unsloth`, `ggml-org`, `strata-engine`, `liu19750505`, `ISTA-DASLab` and `ukisai` — not from `Qwen`. All of those show `modelVendor: Qwen` with the **Third-party** badge: they are Qwen-family models uploaded by a third-party team, a conversion organization, a lab or an individual. Only a repository owned by `Qwen/...` (or `qwenlm`) is marked **Official**. `ggml-org` is the llama.cpp project's organization, not Qwen's official account; `unsloth` is a third-party team; the rest are individuals or labs. The same logic gives `unsloth/gemma-3-1b-it-GGUF` → vendor Google, third-party; `google/gemma…` → Google, official; `ggml-org/SmolVLM-256M-Instruct-GGUF` → vendor Hugging Face, third-party; `HuggingFaceTB/SmolVLM…` → Hugging Face, official.
+
+**Why the same model has so many publishers.** Vendors often publish only full-precision checkpoints (for example safetensors); usable GGUF quantizations are commonly converted and published by projects like `ggml-org`, quantization teams like `unsloth` or `bartowski`, labs, or individuals. The provenance badge is not a quality ranking — a well-maintained third-party quantization can be the best way to run a model locally, and a familiar publisher name is not a security review.
+
+**In the curated list** only two of the ten entries are marked Official: `Qwen/Qwen3-8B-GGUF` and `Qwen/Qwen2.5-0.5B-Instruct-GGUF`. The other eight are Third-party: the `ggml-org` vision entries (`Qwen2.5-VL-3B-Instruct`, `SmolVLM-256M-Instruct`), the `unsloth` entries (`DeepSeek-R1-Distill-Qwen-7B`, `Phi-4-mini-instruct`, `Gemma 3 1B IT`, `gpt-oss-20b`) and the `bartowski` entries (`Llama 3.1 8B Instruct`, `Mistral 7B Instruct v0.3`).
+
+In the interface and API:
+
+- The **Publisher** dropdown stays a compact select and filters by repository owner (`Qwen`, `unsloth`, `ggml-org`, `bartowski`, …) for every source. Free-text search still matches brand/model names, so querying `Qwen` finds Qwen-family models from any publisher. The wire request field is still called `vendor` for compatibility; the new UI and docs use `publisher` and `modelVendor`.
+- Result cards and details show the publisher chip, then an **Official** or **Third-party** badge, plus a `Vendor: X` chip when the model vendor differs from the publisher. A short legend under the filter and in the detail view repeats the definitions. The **Vision** badge only means a paired `mmproj` projector; it says nothing about provenance.
+- Installed model cards use the same badges. The Host derives them at read time from the recorded `source`/`repoId` (using the curated vendor as a hint) and does not write them back to `models.json`. Local imports and direct-URL downloads have no repository provenance and show no source badge. Older installed models get the derived labels after a refresh/reload.
+- Recognition is a **built-in rule set**, not a platform certification, endorsement or quality rating. The registry currently covers Qwen (`qwen`, `qwenlm`), DeepSeek (`deepseek-ai`, `deepseek`), Meta (`meta-llama`), Google (`google`, `google-deepmind`), Mistral (`mistralai`), Microsoft (`microsoft`), OpenAI (`openai`), Hugging Face (`huggingfacetb`, `huggingface`), OpenGVLab, OpenBMB, NVIDIA, IBM, Moonshot AI, Zhipu and AllenAI, with small guards against false positives (for example `ollama` or `TinyLlama` are not treated as Meta). A new or obscure original vendor may not be recognized: for online results `modelVendor` is then left unset and the publisher is `community`; curated entries with an unknown brand keep the supplied brand label but are still `community`. **`community` does not mean malicious or low quality, and `official` is not a security certification.** Verify the repository, license and checksums yourself.
 
 ## Configuration
 
@@ -248,7 +285,7 @@ The plugin's defaults are shipped in [`cordis.patch.yml`](cordis.patch.yml) as t
 | `runtime.startupTimeoutSeconds` | `120` | Seconds to wait for the router to become healthy and for a model load to finish (10–600). |
 | `runtime.memoryMarginMiB` | `512` | VRAM the router should keep free per device (`--models-memory-margin`; 0–65536). |
 
-`contextWindow`, `maxTokens` and `defaultMode` are applied when a model is downloaded or imported. Existing entries keep the values recorded in `models.json`; changing the config later only affects newly installed models. In 1.1.0 the settings page exposes per-model **mode**; per-model context/max-token editing is done by installing with the desired config values.
+`contextWindow`, `maxTokens` and `defaultMode` are applied when a model is downloaded or imported. Existing entries keep the values recorded in `models.json`; changing the config later only affects newly installed models. In 1.2.0 the settings page exposes per-model **mode**; per-model context/max-token editing is done by installing with the desired config values.
 
 ### Runtime detection order
 
@@ -340,12 +377,14 @@ config:
 - **Vision scope.** Image input works only for GGUF vision models that llama.cpp supports and that are paired with a compatible `mmproj`; the plugin does not validate architecture compatibility up front, so a missing or mismatched projector makes loading fail (with a diagnostic). Video/audio input, image editing/generation, training and fine-tuning, and third-party runtimes are not supported. Only one projector is auto-selected per variant — there is no manual projector picker. A `mmproj` file cannot be loaded on its own as a language model.
 - **Vision memory and context.** A vision request must fit the image tokens into the context window alongside the conversation, and VRAM/RAM grows with the main model + projector + context. The verified SmolVLM-256M pair used about 393 MiB VRAM, but that is not a general bound.
 - **Vision verification is partial.** Real image inference was verified only with `SmolVLM-256M-Instruct-Q8_0.gguf` + `mmproj-SmolVLM-256M-Instruct-Q8_0.gguf` on build b12823. `Qwen2.5-VL-3B-Instruct` is pinned on both hubs in the same format but was not image-tested on real hardware this round. Vision-model tool calling / standard-mode behaviour depends on the model template and llama.cpp.
-- **Public repositories only.** Gated or private models cannot be downloaded in 1.1.0; download them yourself and import the file.
+- **Source labels are rule-based, not certification.** The Official / Third-party badge and the original-vendor chip come from a fixed in-plugin registry of vendors and official account handles, plus name/repo-id patterns. New or unknown original vendors are not identified (`modelVendor` unset, publisher `community`), and an official badge only says "this owner is on our list for that brand" — it is not a quality, safety or licensing review. `community` does not mean malicious or low quality. The legacy `vendor` field is still accepted on the wire for compatibility (curated: brand hint; online: uploader); it is not a reliable provenance field.
+- **The minimum memory chip is only a lower bound.** `sizeBytes + max(sizeBytes × 0.15, 768 MiB)` uses the file size (including a paired `mmproj`) and compares it with reported VRAM, or total RAM when no VRAM is known. It ignores the configured context window, KV-cache size, image tokens, backend/GPU offload, drivers and other running processes, so actual usage can be higher and a "fits" estimate is not a guarantee. It never prevents a download or start.
+- **Public repositories only.** Gated or private models cannot be downloaded in 1.2.0; download them yourself and import the file.
 - **No per-model context editor.** `contextWindow` / `maxTokens` are fixed at install or import time from the config (imports clamp to the native GGUF context when one is found). Only the conversation mode can be changed per model in the UI.
 - **No model-side thinking.** The generated preset sets `reasoning-budget = 0` for every router model, so reasoning models do not get a thinking budget; reasoning chunks are still parsed if a build emits them.
 - **Tool calling is model-dependent.** Standard mode sends DSH tools, but small models may ignore or misuse them; Light mode never sends tools.
 - **Downloader limits.** One download at a time; resume depends on the source honouring HTTP Range; large models need free disk in `dataDir`; HF direct connectivity was unstable on the tested network while ModelScope worked (curated downloads fall back automatically). Direct-link downloads are single-file and cannot pair an `mmproj`; use a repository download or local import for vision models.
-- **No auto-update / npm release.** 1.1.0 is distributed as a GitHub Release archive and installed locally; update by reinstalling. A pixel-level visual review of the settings page was not performed for this release (logic/copy tests cover it).
+- **No auto-update / npm release.** 1.2.0 is distributed as a GitHub Release archive and installed locally; update by reinstalling. A pixel-level visual review of the settings page was not performed for this release (logic/copy tests cover it).
 - **Runtime pin.** The managed runtime is fixed to llama.cpp b13146; compatibility with future router API changes is not guaranteed. Use `runtime.executable` for a custom build.
 
 ## Data directory
@@ -396,7 +435,7 @@ No. It is an independent community plugin; see [Non-affiliation and license](#no
 No API key is needed for local models. You need a connection to download a model and (if none is present) the llama.cpp runtime; after that, chat runs locally. Catalog search needs a connection only for the Hugging Face / ModelScope sources.
 
 **Does it work with Ollama, LM Studio or node-llama-cpp?**
-No. 1.1.0 drives `llama-server` from llama.cpp only (managed, or one you point it at), and uses its router API. In-process inference and other runtimes are not supported.
+No. 1.2.0 drives `llama-server` from llama.cpp only (managed, or one you point it at), and uses its router API. In-process inference and other runtimes are not supported.
 
 **Which llama-server builds work?**
 Any build that supports `--models-preset` and the `/models/load` + `/models/unload` router endpoints. Build b12823 was used for a real load/chat run; build b13146 was installed and verified with `--version`. An older build without the router API is detected but cannot be used for starting models.
@@ -416,11 +455,17 @@ Yes, for GGUF vision models that llama.cpp supports and that are paired with a c
 **Do I need to re-download my models after upgrading?**
 No. Existing models and their metadata stay valid. A model without a paired `mmproj` simply remains text-only (`inputModalities` defaults to `['text']`). To gain image input, download a vision variant from the catalog or import a local model together with its projector.
 
+**Why are there so many publishers for the same model? Which ones are official?**
+Model vendors often publish only full-precision weights, while the GGUF files people actually run are converted by third-party teams, conversion organizations, labs and individuals. The library therefore distinguishes the **publisher** (the repository owner) from the **original model vendor** and only marks a result **Official** when the owner is the vendor's recognized official account; everything else is **Third-party**. For `Qwen4-35B-A3B` results from `unsloth`, `ggml-org` or individual accounts, the vendor is Qwen but the badge is Third-party — only `Qwen/...` is official. Among the curated entries only `Qwen/Qwen3-8B-GGUF` and `Qwen/Qwen2.5-0.5B-Instruct-GGUF` are Official. The badge is rule-based and not a quality or security certification; see [How to tell official, third-party and community uploads](#how-to-tell-official-third-party-and-community-uploads).
+
+**What does “Min VRAM ~X” / “Min RAM ~X” mean? Is it reliable?**
+It is a lower-bound estimate from the file size: `size + max(size × 15%, 768 MiB)` for the weights plus cache/compute headroom. It is compared with your VRAM when the probe reports dedicated VRAM, otherwise with total system RAM. Result cards only warn when the estimate exceeds your machine; details and every quantization row show the chip. It is not a measurement: context window, KV cache, image tokens, GPU layers and drivers can raise real usage, so a green-ish estimate is not a guarantee. The hint never disables or changes any download or run action.
+
 **Why is a gated model not downloadable?**
-1.1.0 only downloads public repositories. Accept the license and download the file on the model page, then import the `.gguf` with **Add model → Import a local file**.
+1.2.0 only downloads public repositories. Accept the license and download the file on the model page, then import the `.gguf` with **Add model → Import a local file**.
 
 **Can I change the context window of an installed model?**
-The context window is stored when the model is installed (downloads use `config.contextWindow`, default 8192; imports are clamped to the GGUF header's native context when it is found). Change the config before downloading, or edit the recorded value in `models.json` while DSH is stopped. The UI exposes per-model **mode**; a per-model context editor is not part of 1.1.0.
+The context window is stored when the model is installed (downloads use `config.contextWindow`, default 8192; imports are clamped to the GGUF header's native context when it is found). Change the config before downloading, or edit the recorded value in `models.json` while DSH is stopped. The UI exposes per-model **mode**; a per-model context editor is not part of 1.2.0.
 
 **Why can't I select a model I just downloaded?**
 Installed models are announced through DSH's `llm/models-updated` event so the selector refreshes automatically. If the selector looks stale, reopen it or restart DSH. Make sure the bundle is enabled on the Plugins page and the `local-models` row is running.

@@ -6,6 +6,7 @@
 import type { CatalogFile, CatalogModel, QuantVariant, RepoDetail, SearchResult } from '../../shared/contracts.js'
 import { CURATED_ENTRIES, CURATED_GENERATED_AT } from '../curated-data.js'
 import { groupQuantVariants, inputModalitiesForVariants, pickRecommendedVariant, variantsHaveProjector } from './quant.js'
+import { classifyProvenance, publisherFromRepoId } from './provenance.js'
 
 export interface CuratedSource {
   source: 'huggingface' | 'modelscope'
@@ -63,11 +64,15 @@ function cloneVariant(variant: QuantVariant): QuantVariant {
 export function curatedModel(entry: CuratedEntry): CatalogModel {
   const variants = curatedVariants(entry)
   const recommended = pickRecommendedVariant(variants)
+  const provenance = classifyProvenance({ repoId: entry.repoId, name: entry.name, vendorHint: entry.vendor, tags: entry.tags })
   return {
     source: 'curated',
     repoId: entry.repoId,
     name: entry.name,
     vendor: entry.vendor,
+    ...(provenance.publisher !== undefined ? { publisher: provenance.publisher } : {}),
+    ...(provenance.modelVendor !== undefined ? { modelVendor: provenance.modelVendor } : {}),
+    publisherKind: provenance.publisherKind,
     family: entry.family,
     ...(entry.description ? { description: entry.description } : {}),
     ...(entry.downloads !== undefined ? { downloads: entry.downloads } : {}),
@@ -96,15 +101,20 @@ export function findCuratedVariant(entry: CuratedEntry, quant: string): QuantVar
 }
 
 /**
- * Search the bundled catalog. No network access. `vendor` matches the model
- * vendor exactly (case-insensitive); `query` tokens must all appear in the
+ * Search the bundled catalog. No network access. `vendor` is the legacy wire
+ * name for the UI's publisher filter: it matches the repository owner
+ * (`publisher`, e.g. `Qwen`, `unsloth`, `ggml-org`, `bartowski`) exactly,
+ * case-insensitively. `query` tokens still search the brand (`entry.vendor`),
  * name / repo / family / description / tags / recommended quant label.
  */
 export function searchCurated(request: { query?: string; vendor?: string; page: number; limit: number }): SearchResult {
   const tokens = (request.query ?? '').toLowerCase().split(/\s+/).filter(Boolean)
-  const vendor = (request.vendor ?? '').trim().toLowerCase()
+  const publisherFilter = (request.vendor ?? '').trim().toLowerCase()
   const matched = CURATED_ENTRIES.filter(entry => {
-    if (vendor && entry.vendor.toLowerCase() !== vendor) return false
+    if (publisherFilter) {
+      const owner = publisherFromRepoId(entry.repoId)?.toLowerCase()
+      if (owner !== publisherFilter) return false
+    }
     if (tokens.length === 0) return true
     const recommended = pickRecommendedVariant(curatedVariants(entry))
     const haystack = [

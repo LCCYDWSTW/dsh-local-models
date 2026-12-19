@@ -41,4 +41,5 @@
 - [ ] Path, checksum and redirect safety preserved for anything touching downloads, archives or the runtime installer.
 - [ ] Vision/image changes keep image data local (DSH attachment service → loopback llama-server only), respect the request limits, and keep text-only placeholder degradation working; `mmproj` files are validated/verified like model weights.
 - [ ] Docs and CHANGELOG state what was tested for vision (e.g. SmolVLM vs. metadata-only Qwen2.5-VL); no unverified vision claim is added.
+- [ ] Source-provenance rules/badges and the minimum-memory estimate (if touched) are described as rule-based/advisory hints — never as platform certification, a quality ranking or measured VRAM — with tests and README wording updated; the legacy `vendor` wire field and compact Publisher select are preserved.
 - [ ] `git diff --check` is clean.

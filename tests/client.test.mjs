@@ -178,19 +178,105 @@ test('vision helpers detect image input, mmproj pairs and GGUF paths', () => {
 
 // ── Pure helpers: filtering and status mapping ───────────────────────────
 
-test('vendor helpers keep first-seen order and filter case-insensitively', () => {
+test('publisher helpers prefer publisher, fall back to legacy vendor and never use modelVendor', () => {
   const items = [
-    { vendor: 'Qwen', repoId: 'a/1' },
-    { vendor: 'qwen', repoId: 'b/2' },
-    { vendor: '  ', repoId: 'c/3' },
+    { publisher: 'Qwen', vendor: 'LegacyBrand', modelVendor: 'QwenBrand', repoId: 'a/1' },
+    { publisher: 'qwen', repoId: 'b/2' },
+    { publisher: '  ', vendor: 'FallbackCo', repoId: 'c/3' },
     { vendor: 'DeepSeek', repoId: 'd/4' },
     { repoId: 'e/5' },
   ]
-  assert.deepEqual(pure.uniqueVendors(items), ['Qwen', 'DeepSeek'])
-  assert.deepEqual(pure.filterByVendor(items, null).map(item => item.repoId), ['a/1', 'b/2', 'c/3', 'd/4', 'e/5'])
-  assert.deepEqual(pure.filterByVendor(items, 'qwen').map(item => item.repoId), ['a/1', 'b/2'])
-  assert.deepEqual(pure.filterByVendor(items, 'deepseek').map(item => item.repoId), ['d/4'])
-  assert.deepEqual(pure.filterByVendor(items, 'nope'), [])
+  assert.deepEqual(pure.uniquePublishers(items), ['Qwen', 'FallbackCo', 'DeepSeek'])
+  assert.deepEqual(pure.filterByPublisher(items, null).map(item => item.repoId), ['a/1', 'b/2', 'c/3', 'd/4', 'e/5'])
+  assert.deepEqual(pure.filterByPublisher(items, 'qwen').map(item => item.repoId), ['a/1', 'b/2'])
+  assert.deepEqual(pure.filterByPublisher(items, 'fallbackco').map(item => item.repoId), ['c/3'])
+  assert.deepEqual(pure.filterByPublisher(items, 'deepseek').map(item => item.repoId), ['d/4'])
+  assert.deepEqual(pure.filterByPublisher(items, 'qwenbrand'), [], 'modelVendor is not a publisher')
+  assert.deepEqual(pure.filterByPublisher(items, 'legacybrand'), [])
+  assert.deepEqual(pure.filterByPublisher(items, 'nope'), [])
+  assert.equal(pure.publisherOf({ publisher: 'unsloth', vendor: 'Qwen' }), 'unsloth')
+  assert.equal(pure.publisherOf({ publisher: '   ', vendor: ' Qwen ' }), 'Qwen')
+  assert.equal(pure.publisherOf({}), '')
+  assert.equal(pure.modelVendorOf({ modelVendor: ' Qwen ', vendor: 'Legacy' }), 'Qwen')
+  assert.equal(pure.modelVendorOf({ vendor: 'Legacy' }), '', 'legacy vendor is not guessed as modelVendor')
+})
+
+test('origin helpers show only explicit official/community markers and skip duplicate vendor chips', () => {
+  assert.equal(pure.publisherKindOf({ publisherKind: 'official' }), 'official')
+  assert.equal(pure.publisherKindOf({ publisherKind: 'community' }), 'community')
+  assert.equal(pure.publisherKindOf({ publisherKind: 'unknown' }), undefined)
+  assert.equal(pure.publisherKindOf({}), undefined)
+  assert.equal(pure.sameOriginName('google', 'Google'), true)
+  assert.equal(pure.sameOriginName('Qwen', 'Qwen'), true)
+  assert.equal(pure.sameOriginName('智谱AI', '智谱 AI'), true)
+  assert.equal(pure.sameOriginName('HuggingFaceTB', 'Hugging Face'), false)
+  assert.equal(pure.sameOriginName('', ''), false)
+  // Community upload of a Qwen model: publisher and the original vendor are both useful.
+  assert.equal(pure.showModelVendor({ publisher: 'unsloth', modelVendor: 'Qwen', publisherKind: 'community' }), true)
+  // An official account whose name is the brand: one chip is enough.
+  assert.equal(pure.showModelVendor({ publisher: 'Qwen', modelVendor: 'Qwen', publisherKind: 'official' }), false)
+  assert.equal(pure.showModelVendor({ publisher: 'google', modelVendor: 'Google', publisherKind: 'official' }), false)
+  // Official but a different spelling: a vendor chip is allowed but never required.
+  assert.equal(pure.showModelVendor({ publisher: 'HuggingFaceTB', modelVendor: 'Hugging Face', publisherKind: 'official' }), true)
+  // Legacy rows without new fields never invent a vendor chip.
+  assert.equal(pure.showModelVendor({ vendor: 'Qwen' }), false)
+  assert.equal(pure.showModelVendor({ publisher: 'Qwen' }), false)
+  assert.equal(pure.showModelVendor({ modelVendor: 'Qwen' }), true)
+})
+
+test('minimum-memory fit estimates file size + cache headroom against VRAM or RAM', () => {
+  const MiB = 1024 * 1024
+  const GiB = 1024 * MiB
+  assert.equal(pure.FIT_OVERHEAD_RATIO, 0.15)
+  assert.equal(pure.FIT_MIN_OVERHEAD_BYTES, 768 * MiB)
+  // Invalid sizes never produce a hint.
+  assert.equal(pure.estimateMinMemoryBytes(0), undefined)
+  assert.equal(pure.estimateMinMemoryBytes(-1), undefined)
+  assert.equal(pure.estimateMinMemoryBytes(undefined), undefined)
+  assert.equal(pure.estimateMinMemoryBytes(null), undefined)
+  assert.equal(pure.estimateMinMemoryBytes(Number.NaN), undefined)
+  // Small files use the 768 MiB floor; large files use 15%.
+  assert.equal(pure.estimateMinMemoryBytes(1), 768 * MiB + 1)
+  assert.equal(pure.estimateMinMemoryBytes(2 * GiB), Math.ceil(2 * GiB + 768 * MiB))
+  assert.equal(pure.estimateMinMemoryBytes(30 * GiB), Math.ceil(30 * GiB * 1.15))
+  const gpu = {
+    platform: 'win32',
+    arch: 'x64',
+    totalMemoryBytes: 32 * GiB,
+    freeMemoryBytes: 8 * GiB,
+    gpuName: 'Test GPU',
+    vramBytes: 8 * GiB,
+  }
+  assert.deepEqual(pure.machineMemoryTarget(gpu), { target: 'vram', availableBytes: 8 * GiB })
+  // Zero/unknown VRAM falls back to RAM instead of pretending to be VRAM.
+  assert.deepEqual(pure.machineMemoryTarget({ ...gpu, vramBytes: 0 }), { target: 'ram', availableBytes: 32 * GiB })
+  assert.deepEqual(pure.machineMemoryTarget({ ...gpu, vramBytes: undefined }), { target: 'ram', availableBytes: 32 * GiB })
+  assert.equal(pure.machineMemoryTarget({ ...gpu, vramBytes: 0, totalMemoryBytes: 0 }), undefined)
+  assert.equal(pure.machineMemoryTarget(undefined), undefined)
+  // A 30 GiB model needs ~34.5 GiB: too large for 8 GiB VRAM.
+  const hugeFit = pure.machineMemoryFit(30 * GiB, gpu)
+  assert.equal(hugeFit.target, 'vram')
+  assert.equal(hugeFit.availableBytes, 8 * GiB)
+  assert.equal(hugeFit.needBytes, Math.ceil(30 * GiB * 1.15))
+  assert.equal(hugeFit.tooLarge, true)
+  // A 2 GiB model needs ~2.75 GiB: fits 8 GiB VRAM.
+  const smallFit = pure.machineMemoryFit(2 * GiB, gpu)
+  assert.equal(smallFit.target, 'vram')
+  assert.equal(smallFit.tooLarge, false)
+  // Without useful VRAM the wording target becomes RAM; 20 GiB needs 23 GiB.
+  const ramFit = pure.machineMemoryFit(20 * GiB, { ...gpu, vramBytes: 0 })
+  assert.equal(ramFit.target, 'ram')
+  assert.equal(ramFit.availableBytes, 32 * GiB)
+  assert.equal(ramFit.tooLarge, false)
+  assert.equal(pure.machineMemoryFit(20 * GiB, { ...gpu, vramBytes: 0, totalMemoryBytes: 16 * GiB }).tooLarge, true)
+  // Exact boundary: need === available is not "too large"; one byte less is.
+  const need = pure.estimateMinMemoryBytes(8 * GiB)
+  assert.equal(pure.machineMemoryFit(8 * GiB, { ...gpu, vramBytes: need }).tooLarge, false)
+  assert.equal(pure.machineMemoryFit(8 * GiB, { ...gpu, vramBytes: need - 1 }).tooLarge, true)
+  // Unknown facts never produce a fit hint.
+  assert.equal(pure.machineMemoryFit(undefined, gpu), undefined)
+  assert.equal(pure.machineMemoryFit(2 * GiB, undefined), undefined)
+  assert.equal(pure.machineMemoryFit(2 * GiB, { ...gpu, vramBytes: 0, totalMemoryBytes: 0 }), undefined)
 })
 
 test('download progress and tones follow the shared contracts', () => {
@@ -434,7 +520,7 @@ test('polling, search debounce and accessibility hooks are wired in the page sou
   assert.ok(page.includes('localStorage'))
 })
 
-test('catalog publisher filter is a compact select and the source hint explains online publishers', () => {
+test('catalog publisher filter is a compact select based on publisher and the source hint explains origin badges', () => {
   const catalog = readFileSync(path.join(CLIENT_DIR, 'CatalogView.tsx'), 'utf8')
   assert.ok(catalog.includes('className="lm-select lm-vendorSelect"'))
   assert.ok(catalog.includes('<select'))
@@ -443,18 +529,135 @@ test('catalog publisher filter is a compact select and the source hint explains 
   assert.equal(catalog.includes('className="lm-chips"'), false, 'the accumulated vendor chip wall must stay removed')
   assert.ok(catalog.includes("t('catalog.source.hint.curated')"))
   assert.ok(catalog.includes("t('catalog.source.hint.live')"))
+  // The filter options and the client-side filter follow publisher (legacy vendor fallback),
+  // never modelVendor. The wire field stays named `vendor`.
+  assert.ok(catalog.includes('uniquePublishers'))
+  assert.ok(catalog.includes('mergePublishers'))
+  assert.ok(catalog.includes('filterByPublisher(items, publisher)'))
+  assert.ok(catalog.includes('...(publisher !== null ? { vendor: publisher } : {})'), 'the wire filter field stays vendor')
+  assert.equal(catalog.includes('filterByVendor'), false)
+  assert.equal(catalog.includes('uniqueVendors'), false)
   // Fresh unfiltered searches replace the publisher list; switching source
   // clears the old choices so unrelated authors do not pile up.
-  assert.ok(catalog.includes('vendor === null ? mergeVendors([], result.items) : mergeVendors(previous[source], result.items)'))
-  assert.ok(catalog.includes('setVendors(previous => ({ ...previous, [next]: [] }))'))
+  assert.ok(catalog.includes('publisher === null ? mergePublishers([], result.items) : mergePublishers(previous[source], result.items)'))
+  assert.ok(catalog.includes('setPublishers(previous => ({ ...previous, [next]: [] }))'))
   assert.equal(zh['catalog.vendor.label'], '发布者')
   assert.equal(en['catalog.vendor.label'], 'Publisher')
   assert.equal(zh['catalog.vendor.all'], '全部发布者')
   assert.equal(en['catalog.vendor.all'], 'All publishers')
   assert.ok(zh['catalog.source.hint.live'].includes('不一定是模型原厂'))
   assert.ok(en['catalog.source.hint.live'].includes('not necessarily the original model vendor'))
+  assert.ok(catalog.includes("t('catalog.origin.legend')"))
   assert.ok(STYLES.includes('.lm-select.lm-vendorSelect'))
   assert.equal(STYLES.includes('.lm-chipBtn'), false, 'chip styles are dead once the compact select is used')
+})
+
+test('origin badges and minimum-memory hints are wired with legacy fallbacks', () => {
+  const catalog = readFileSync(path.join(CLIENT_DIR, 'CatalogView.tsx'), 'utf8')
+  const add = readFileSync(path.join(CLIENT_DIR, 'AddView.tsx'), 'utf8')
+  const page = readFileSync(path.join(CLIENT_DIR, 'LocalModelsPage.tsx'), 'utf8')
+  const ui = readFileSync(path.join(CLIENT_DIR, 'ui.tsx'), 'utf8')
+  const installed = readFileSync(path.join(CLIENT_DIR, 'InstalledView.tsx'), 'utf8')
+
+  // Publisher → origin marker → original vendor badge, all derived from the new fields.
+  assert.ok(catalog.includes('publisherOf(item)'))
+  assert.ok(catalog.includes('publisherKindOf(item)'))
+  assert.ok(catalog.includes('showModelVendor(item)'))
+  assert.ok(catalog.includes('publisherOf(model)'))
+  assert.ok(catalog.includes('publisherKindOf(model)'))
+  assert.ok(catalog.includes('showModelVendor(model)'))
+  assert.ok(catalog.includes("t('catalog.origin.publisherTitle')"))
+  assert.ok(catalog.includes("t('catalog.origin.official')"))
+  assert.ok(catalog.includes("t('catalog.origin.community')"))
+  assert.ok(catalog.includes("t('catalog.origin.vendor', { vendor: modelVendor })"))
+  assert.ok(catalog.includes('lm-badgeOfficial'))
+  assert.ok(catalog.includes('lm-badgeCommunity'))
+  assert.ok(catalog.includes("kind === 'official'"))
+  assert.ok(catalog.includes("kind === 'community'"))
+  // Legacy fields: no direct `vendor` badge remains; missing publisherKind yields no source chip.
+  assert.equal(catalog.includes('{item.vendor !== undefined && item.vendor.length > 0'), false)
+  assert.equal(catalog.includes('{model.vendor !== undefined && model.vendor.length > 0'), false)
+  // The legend is visible without opening a detail and repeated in the detail header.
+  assert.equal((catalog.match(/catalog\.origin\.legend/g) ?? []).length >= 2, true)
+
+  // Fit: detail computes against model.sizeBytes and always shows a chip when computable;
+  // the card only shows a warning chip when tooLarge. The detail warning note is tooLarge-only.
+  assert.ok(catalog.includes('export function DetailHeader({ detail, t, hardware }'))
+  assert.ok(catalog.includes('machineMemoryFit(model.sizeBytes, hardware)'))
+  assert.ok(catalog.includes('machineMemoryFit(item.sizeBytes, hardware)'))
+  assert.ok(catalog.includes('lm-fitChip lm-fitChipWarn'))
+  assert.ok(catalog.includes('lm-fitNote'))
+  assert.ok(catalog.includes("t('catalog.fit.estimateHint')"))
+  assert.ok(catalog.includes('fitWarnTitle(t, fit)'))
+  assert.ok(catalog.includes('fitNoteText(t, fit)'))
+  assert.ok(catalog.includes('fitNeedText(t, fit)'))
+  assert.match(catalog, /fit !== undefined && fit\.tooLarge/)
+  assert.match(catalog, /\{fit !== undefined\s*\?\s*\(/)
+  assert.match(catalog, /\{fit !== undefined && fit\.tooLarge\s*\n\s*\?\s*\(/)
+
+  // hardware threads page → CatalogView/AddView → DetailHeader/QuantList.
+  assert.ok(page.includes('<CatalogView t={t} notify={notify} switchTab={switchTab} refresh={refresh} hardware={state.hardware} />'))
+  assert.ok(page.includes('<AddView t={t} notify={notify} switchTab={switchTab} refresh={refresh} hardware={state.hardware} />'))
+  assert.ok(catalog.includes('hardware?: HardwareInfo'))
+  assert.ok(catalog.includes('<DetailHeader detail={detail} t={t} hardware={hardware} />'))
+  assert.ok(add.includes('hardware?: HardwareInfo'))
+  assert.ok(add.includes('<DetailHeader detail={repoDetail} t={t} hardware={hardware} />'))
+  assert.ok(add.includes('hardware={hardware}'))
+
+  // Installed cards use the derived view provenance too; legacy local/URL
+  // imports without provenance keep their old vendor text.
+  assert.ok(installed.includes('publisherOf(model)'))
+  assert.ok(installed.includes('publisherKindOf(model)'))
+  assert.ok(installed.includes('modelVendorOf(model)'))
+  assert.ok(installed.includes('showModelVendor(model)'))
+  assert.ok(installed.includes('lm-badgeOfficial'))
+  assert.ok(installed.includes('lm-badgeCommunity'))
+  assert.ok(installed.includes("t('catalog.origin.vendor', { vendor: modelVendor })"))
+  assert.ok(installed.includes('legacyVendor = publisher.length === 0 && modelVendor.length === 0 ? model.vendor : undefined'))
+
+  // QuantList: optional hardware, per-variant fit chip, warning style, never gates the download button.
+  assert.ok(ui.includes('hardware?: HardwareInfo'))
+  assert.ok(ui.includes('machineMemoryFit(variant.sizeBytes, hardware)'))
+  assert.ok(ui.includes('lm-fitChipWarn'))
+  assert.ok(ui.includes("'catalog.fit.minVram'"))
+  assert.ok(ui.includes("'catalog.fit.minRam'"))
+  assert.ok(ui.includes('fitNeedText'))
+  assert.ok(ui.includes('fitWarnTitle'))
+  assert.ok(ui.includes('onClick={() => onDownload(variant)}'))
+  assert.equal(/disabled=\{[^}]*fit/.test(ui), false)
+
+  // Styles exist and stay token-only (the global color test enforces the token allowlist).
+  for (const cls of ['.lm-badgeOfficial', '.lm-badgeCommunity', '.lm-fitChip', '.lm-fitChipWarn', '.lm-fitNote', '.lm-originNote']) {
+    assert.ok(STYLES.includes(cls), `missing style ${cls}`)
+  }
+
+  // Copy pinned in both dictionaries.
+  assert.equal(zh['catalog.origin.official'], '原厂官方')
+  assert.equal(en['catalog.origin.official'], 'Official')
+  assert.equal(zh['catalog.origin.community'], '第三方/社区')
+  assert.equal(en['catalog.origin.community'], 'Third-party')
+  assert.ok(zh['catalog.origin.vendor'].includes('原厂：{vendor}'))
+  assert.ok(en['catalog.origin.vendor'].includes('Vendor: {vendor}'))
+  assert.ok(zh['catalog.origin.legend'].includes('不代表模型质量'))
+  assert.ok(en['catalog.origin.legend'].includes('do not imply model quality'))
+  assert.ok(zh['catalog.fit.minVram'].includes('最小显存约 {size}'))
+  assert.ok(zh['catalog.fit.minRam'].includes('最小内存约 {size}'))
+  assert.ok(en['catalog.fit.minVram'].toLowerCase().includes('vram'))
+  assert.ok(en['catalog.fit.minRam'].toLowerCase().includes('ram'))
+  assert.ok(zh['catalog.fit.warnTitleVram'].includes('15%/768MiB'))
+  assert.ok(zh['catalog.fit.warnTitleVram'].includes('{available}'))
+  assert.ok(en['catalog.fit.warnTitleRam'].includes('{available}'))
+  assert.ok(zh['catalog.fit.noteVram'].includes('可能加载失败'))
+  assert.ok(en['catalog.fit.estimateHint'].includes('15% / 768 MiB'))
+
+  // Contract fields this UI relies on (owned by the shared lead contract).
+  const contracts = readFileSync(path.join(ROOT, 'src', 'shared', 'contracts.ts'), 'utf8')
+  assert.ok(contracts.includes("export type PublisherKind = 'official' | 'community'"))
+  assert.ok(contracts.includes('publisher?: string'))
+  assert.ok(contracts.includes('modelVendor?: string'))
+  assert.ok(contracts.includes('publisherKind?: PublisherKind'))
+  assert.ok(contracts.includes('vramBytes?: number'))
+  assert.ok(contracts.includes('totalMemoryBytes: number'))
 })
 
 test('vision copy is present and the old text-only limitation is gone', () => {

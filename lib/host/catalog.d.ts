@@ -17,6 +17,8 @@ export { curatedVariants, findCuratedEntry, findCuratedVariant, searchCurated } 
 export { groupQuantVariants, parseGgufPath, extractQuantToken, isAuxiliaryGgufPath, pickRecommendedVariant, guessParams, formatParamCount, displayModelName, PREFERRED_QUANTS, isProjectorGgufPath, parseProjectorPath, chooseProjectorForVariant, PROJECTOR_QUANT_PREFERENCE, variantHasProjector, variantsHaveProjector, inputModalitiesForVariants } from './catalog/quant.js';
 export { isSafeRelativePath, normalizeRelativePath } from './catalog/paths.js';
 export { CURATED_GENERATED_AT };
+export { VENDOR_RULES, classifyProvenance, inferVendorRule, officialVendorRuleForPublisher, publisherFromRepoId, resolveVendorHint } from './catalog/provenance.js';
+export type { Provenance, ProvenanceInput, VendorRule } from './catalog/provenance.js';
 export type { CatalogDownloadPlan, CatalogServiceOptions, CatalogTokens, RepoDownloadRequest, RepoFile, RepoSourceRef, ResolvedFileRequest, UpstreamSource } from './catalog/types.js';
 export declare const CATALOG_DEFAULT_PAGE_SIZE = 12;
 export declare const CATALOG_MAX_PAGE_SIZE = 50;

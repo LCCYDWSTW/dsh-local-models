@@ -5,9 +5,9 @@
  * plain React + CSS from `styles.ts`.
  */
 import type { ReactNode } from 'react'
-import type { QuantVariant } from '../shared/contracts'
+import type { HardwareInfo, QuantVariant } from '../shared/contracts'
 import type { Translate } from './locales'
-import { basename, formatBytes, variantHasMmproj } from './pure'
+import { basename, formatBytes, machineMemoryFit, variantHasMmproj, type MachineMemoryFit } from './pure'
 
 type IconProps = { size?: number }
 
@@ -231,6 +231,25 @@ export function StateBlock({ tone, icon, title, body, children }: { tone?: 'erro
   )
 }
 
+/** “最小显存/内存约 X” chip text for one fit estimate. */
+export function fitNeedText(t: Translate, fit: MachineMemoryFit): string {
+  return t(fit.target === 'vram' ? 'catalog.fit.minVram' : 'catalog.fit.minRam', { size: formatBytes(fit.needBytes) })
+}
+
+/** Title for a warning fit chip: explains the estimate and this machine's pool. */
+export function fitWarnTitle(t: Translate, fit: MachineMemoryFit): string {
+  return t(fit.target === 'vram' ? 'catalog.fit.warnTitleVram' : 'catalog.fit.warnTitleRam', {
+    available: formatBytes(fit.availableBytes),
+  })
+}
+
+/** Compact detail note shown when the estimate exceeds this machine's memory. */
+export function fitNoteText(t: Translate, fit: MachineMemoryFit): string {
+  return t(fit.target === 'vram' ? 'catalog.fit.noteVram' : 'catalog.fit.noteRam', {
+    available: formatBytes(fit.availableBytes),
+  })
+}
+
 /** Download button state shared by catalog detail and repository lookup. */
 export interface QuantListProps {
   t: Translate
@@ -238,6 +257,8 @@ export interface QuantListProps {
   gated: boolean
   busyKey: string | null
   onDownload: (variant: QuantVariant) => void
+  /** Hardware facts for the minimum-memory hint; omitted means no hint. */
+  hardware?: HardwareInfo
 }
 
 /**
@@ -245,7 +266,7 @@ export interface QuantListProps {
  * one download request is in flight every row's button is disabled so a double
  * click cannot enqueue the same variant twice.
  */
-export function QuantList({ t, variants, gated, busyKey, onDownload }: QuantListProps) {
+export function QuantList({ t, variants, gated, busyKey, onDownload, hardware }: QuantListProps) {
   if (variants.length === 0) {
     return <p className="lm-note">{t('catalog.detail.noVariants')}</p>
   }
@@ -258,6 +279,7 @@ export function QuantList({ t, variants, gated, busyKey, onDownload }: QuantList
         const mainFile = variant.files.find(file => file.role !== 'mmproj') ?? variant.files[0]
         const firstFile = mainFile?.path ?? ''
         const fileCount = variant.files.length
+        const fit = machineMemoryFit(variant.sizeBytes, hardware)
         const key = variant.id.length > 0 ? variant.id : `variant-${index}`
         return (
           <div className="lm-variant" key={key}>
@@ -287,6 +309,17 @@ export function QuantList({ t, variants, gated, busyKey, onDownload }: QuantList
             </div>
             <div className="lm-variantSide">
               <span className="lm-variantSize">{formatBytes(variant.sizeBytes)}</span>
+              {fit !== undefined
+                ? (
+                  <span
+                    className={`lm-fitChip${fit.tooLarge ? ' lm-fitChipWarn' : ''}`}
+                    title={fit.tooLarge ? fitWarnTitle(t, fit) : t('catalog.fit.estimateHint')}
+                  >
+                    {fit.tooLarge ? <IconAlert size={11} /> : null}
+                    {fitNeedText(t, fit)}
+                  </span>
+                )
+                : null}
               <button
                 type="button"
                 className="lm-btn lm-btnPrimary lm-btnSm"

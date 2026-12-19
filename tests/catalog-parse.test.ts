@@ -371,6 +371,9 @@ test('mapHfSearchItem: text keeps prior behaviour, visual GGUF accepted with ima
   assert.equal(mapped.repoId, 'Qwen/Qwen3-8B-GGUF')
   assert.equal(mapped.name, 'Qwen3-8B')
   assert.equal(mapped.vendor, 'Qwen')
+  assert.equal(mapped.publisher, 'Qwen')
+  assert.equal(mapped.modelVendor, 'Qwen')
+  assert.equal(mapped.publisherKind, 'official')
   assert.equal(mapped.family, 'Qwen3-8B')
   assert.equal(mapped.description, 'A helpful model')
   assert.equal(mapped.license, 'apache-2.0')
@@ -388,6 +391,7 @@ test('mapHfSearchItem: text keeps prior behaviour, visual GGUF accepted with ima
   const visualRaw: HfModelRaw = {
     ...HF_TEXT_RAW,
     id: 'unsloth/Qwen2.5-VL-3B-Instruct-GGUF',
+    author: 'unsloth',
     pipeline_tag: 'image-text-to-text',
     tags: ['gguf', 'image-text-to-text', 'conversational'],
   }
@@ -395,11 +399,33 @@ test('mapHfSearchItem: text keeps prior behaviour, visual GGUF accepted with ima
   assert.ok(visual)
   assert.equal(visual.repoId, 'unsloth/Qwen2.5-VL-3B-Instruct-GGUF')
   assert.deepEqual(visual.inputModalities, ['text', 'image'])
+  assert.equal(visual.vendor, 'unsloth', 'legacy vendor stays the uploader')
+  assert.equal(visual.publisher, 'unsloth')
+  assert.equal(visual.modelVendor, 'Qwen')
+  assert.equal(visual.publisherKind, 'community')
   assert.equal(hasHfGgufEvidence(visualRaw), true)
 
   const vqa = mapHfSearchItem({ ...visualRaw, pipeline_tag: 'visual-question-answering', tags: ['visual-question-answering', 'gguf'] })
   assert.ok(vqa)
   assert.deepEqual(vqa.inputModalities, ['text', 'image'])
+  assert.equal(vqa.publisherKind, 'community')
+  assert.equal(vqa.modelVendor, 'Qwen')
+
+  // Unknown brand / community personal upload: never claim official or invent a vendor.
+  const unknown = mapHfSearchItem(
+    {
+      ...HF_TEXT_RAW,
+      id: 'Test/Demo-7B-GGUF',
+      author: 'Test',
+      tags: ['gguf', 'text-generation'],
+    },
+    'https://hf.example',
+  )
+  assert.ok(unknown)
+  assert.equal(unknown.vendor, 'Test')
+  assert.equal(unknown.publisher, 'Test')
+  assert.equal(unknown.modelVendor, undefined)
+  assert.equal(unknown.publisherKind, 'community')
 
   // Evidence may come from library_name, gguf metadata, siblings or -GGUF id.
   assert.ok(mapHfSearchItem({ ...visualRaw, tags: ['image-text-to-text'], library_name: 'gguf' }))
@@ -502,6 +528,9 @@ test('ModelScope URL builders and search/detail mapping (text + visual)', () => 
   assert.equal(mapped.source, 'modelscope')
   assert.equal(mapped.name, 'Qwen3-8B')
   assert.equal(mapped.vendor, 'Qwen')
+  assert.equal(mapped.publisher, 'Qwen')
+  assert.equal(mapped.modelVendor, 'Qwen')
+  assert.equal(mapped.publisherKind, 'official')
   assert.equal(mapped.license, 'apache-2.0')
   assert.equal(mapped.params, '8.2B')
   assert.equal(mapped.sizeBytes, 4096)
@@ -520,6 +549,10 @@ test('ModelScope URL builders and search/detail mapping (text + visual)', () => 
   assert.ok(visual)
   assert.equal(visual.name, 'Qwen2.5-VL-3B-Instruct')
   assert.deepEqual(visual.inputModalities, ['text', 'image'])
+  assert.equal(visual.vendor, 'unsloth', 'legacy vendor stays the uploader')
+  assert.equal(visual.publisher, 'unsloth')
+  assert.equal(visual.modelVendor, 'Qwen')
+  assert.equal(visual.publisherKind, 'community')
   assert.equal(hasMsGgufEvidence(visualRaw, visualRaw.id!), true)
   // Evidence from a -GGUF id or a plain gguf tag is enough as well.
   assert.ok(mapMsSearchItem({ ...visualRaw, id: 'org/VL-GGUF', tags: [] }))
@@ -529,6 +562,8 @@ test('ModelScope URL builders and search/detail mapping (text + visual)', () => 
   const tagTask = mapMsSearchItem({ ...visualRaw, tasks: undefined, tags: ['library:gguf', 'task:image-text-to-text'] })
   assert.ok(tagTask)
   assert.deepEqual(tagTask.inputModalities, ['text', 'image'])
+  assert.equal(tagTask.publisherKind, 'community')
+  assert.equal(tagTask.modelVendor, 'Qwen')
 
   // Visual without GGUF evidence is rejected.
   assert.equal(mapMsSearchItem({ ...visualRaw, id: 'org/vlm', tags: [] }), undefined)
@@ -631,7 +666,15 @@ test('generated curated data: visual seeds pair mmproj, text seeds keep legacy s
 
     const isVisual = visualIds.has(entry.id)
     assert.equal(variantsHaveProjector(variants), isVisual, `${entry.repoId} projector presence`)
-    assert.deepEqual(curatedModel(entry).inputModalities, isVisual ? ['text', 'image'] : ['text'])
+    const curated = curatedModel(entry)
+    assert.deepEqual(curated.inputModalities, isVisual ? ['text', 'image'] : ['text'])
+    assert.equal(curated.publisher, entry.repoId.slice(0, entry.repoId.indexOf('/')), `${entry.repoId} publisher is repo owner`)
+    assert.equal(curated.modelVendor, entry.vendor, `${entry.repoId} canonical modelVendor`)
+    assert.equal(curated.vendor, entry.vendor, `${entry.repoId} legacy vendor preserved`)
+    // Current seed: only Qwen's own two official uploads are official; all
+    // community quantizers (unsloth, bartowski, ggml-org) stay community.
+    const expectedKind = entry.id === 'qwen3-8b' || entry.id === 'qwen2.5-0.5b-instruct' ? 'official' : 'community'
+    assert.equal(curated.publisherKind, expectedKind, `${entry.repoId} publisherKind`)
 
     for (const variant of variants) {
       const mmproj = variant.files.filter(f => f.role === 'mmproj')
@@ -686,6 +729,10 @@ test('generated curated data: visual seeds pair mmproj, text seeds keep legacy s
     ['mmproj-Qwen2.5-VL-3B-Instruct-Q8_0.gguf', 'mmproj'],
   ])
   assert.equal(q4.sizeBytes, 1_929_901_056 + 844_757_728)
+  assert.equal(curatedModel(qwenVl).publisher, 'ggml-org')
+  assert.equal(curatedModel(qwenVl).modelVendor, 'Qwen')
+  assert.equal(curatedModel(qwenVl).publisherKind, 'community', 'ggml-org upload of Qwen2.5-VL is community')
+  assert.equal(qwenVl.vendor, 'Qwen', 'curated brand field unchanged')
   assert.match(q4.note ?? '', /含视觉投影文件 mmproj-Qwen2\.5-VL-3B-Instruct-Q8_0\.gguf（2 个候选中选定）/)
   const q8 = qwenVariants.find(v => v.id === 'Q8_0')!
   assert.deepEqual(q8.files.map(f => [f.path, f.role ?? 'model']), [
@@ -712,6 +759,10 @@ test('generated curated data: visual seeds pair mmproj, text seeds keep legacy s
     ['mmproj-SmolVLM-256M-Instruct-Q8_0.gguf', 'mmproj'],
   ])
   assert.equal(smolQ8.sizeBytes, 175_054_528 + 103_769_856)
+  assert.equal(curatedModel(smol).publisher, 'ggml-org')
+  assert.equal(curatedModel(smol).modelVendor, 'Hugging Face')
+  assert.equal(curatedModel(smol).publisherKind, 'community', 'ggml-org is not Hugging FaceTB')
+  assert.equal(smol.vendor, 'Hugging Face')
   assert.ok(smolQ8.sizeBytes <= 1024 * 1024 * 1024)
   assert.match(smolQ8.note ?? '', /推荐；.*含视觉投影文件 mmproj-SmolVLM-256M-Instruct-Q8_0\.gguf/)
   const smolF16 = smolVariants.find(v => v.id === 'F16')!

@@ -60,12 +60,24 @@ files in a report.
   llama-server; prefer curated sources, keep the runtime pinned/updated, and
   only load models from publishers you trust. Other auxiliary files (MTP
   heads, `dflash`, …) are not used.
+- The **Official / Third-party provenance badges**, the original-vendor chip
+  and the publisher label are rule-based UI hints from an in-plugin registry
+  and name/repo-id patterns. They are not a platform certification, audit or
+  quality/security guarantee, and they do not change checksums, integrity
+  checks or download behaviour. A `community` upload can be well maintained;
+  an `official` label is not a safety review. For installed models the labels
+  are derived at read time from `source`/`repoId` and are not persisted. Always
+  verify the repository, license and checksums yourself.
+- The **minimum-memory estimate** shown in the library is a lower bound derived
+  only from file size (`sizeBytes + max(15%, 768 MiB)`). It is not a measurement
+  or a compatibility/safety guarantee and never blocks a download or start;
+  real usage depends on context window, backend, drivers and other processes.
 - The plugin pins llama.cpp release `b13146`; mirrors can serve the bytes but
   cannot change them undetected because the SHA-256 is verified before use.
   GitHub Releases is a network dependency for first-time runtime installation.
 - Model licenses vary. Downloading a model does not grant rights beyond its
   license; check the license link shown before downloading. Gated or private
-  repositories are not supported for download in 1.1.0.
+  repositories are not supported for download in 1.2.0.
 - The optional compaction compatibility bridge edits DSH's `compaction-basic`
   configuration only for this plugin's provider, and only when a top-level,
   active row is addressable; other provider policies and other settings are

@@ -42,8 +42,10 @@ export declare function curatedModel(entry: CuratedEntry): CatalogModel;
 export declare function findCuratedEntry(repoIdOrId: string): CuratedEntry | undefined;
 export declare function findCuratedVariant(entry: CuratedEntry, quant: string): QuantVariant | undefined;
 /**
- * Search the bundled catalog. No network access. `vendor` matches the model
- * vendor exactly (case-insensitive); `query` tokens must all appear in the
+ * Search the bundled catalog. No network access. `vendor` is the legacy wire
+ * name for the UI's publisher filter: it matches the repository owner
+ * (`publisher`, e.g. `Qwen`, `unsloth`, `ggml-org`, `bartowski`) exactly,
+ * case-insensitively. `query` tokens still search the brand (`entry.vendor`),
  * name / repo / family / description / tags / recommended quant label.
  */
 export declare function searchCurated(request: {

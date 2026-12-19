@@ -515,7 +515,7 @@ export function LocalModelsPage({ t }: LocalModelsPageProps) {
                 {view.visited.includes('catalog')
                   ? (
                     <div role="tabpanel" id="lm-panel-catalog" aria-labelledby="lm-tab-catalog" hidden={view.tab !== 'catalog'}>
-                      <CatalogView t={t} notify={notify} switchTab={switchTab} refresh={refresh} />
+                      <CatalogView t={t} notify={notify} switchTab={switchTab} refresh={refresh} hardware={state.hardware} />
                     </div>
                   )
                   : null}
@@ -529,7 +529,7 @@ export function LocalModelsPage({ t }: LocalModelsPageProps) {
                 {view.visited.includes('add')
                   ? (
                     <div role="tabpanel" id="lm-panel-add" aria-labelledby="lm-tab-add" hidden={view.tab !== 'add'}>
-                      <AddView t={t} notify={notify} switchTab={switchTab} refresh={refresh} />
+                      <AddView t={t} notify={notify} switchTab={switchTab} refresh={refresh} hardware={state.hardware} />
                     </div>
                   )
                   : null}

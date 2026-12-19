@@ -6,7 +6,7 @@
  */
 import { useCallback, useState } from 'react'
 import type { FormEvent } from 'react'
-import type { QuantVariant, RepoDetail } from '../shared/contracts'
+import type { HardwareInfo, QuantVariant, RepoDetail } from '../shared/contracts'
 import { api, errorMessage } from './api'
 import { DetailHeader } from './CatalogView'
 import {
@@ -28,6 +28,8 @@ interface AddViewProps {
   notify: (kind: 'success' | 'error' | 'info', text: string) => void
   switchTab: (tab: TabId) => void
   refresh: () => Promise<unknown>
+  /** Hardware facts for the minimum-memory hint; omitted means no hint. */
+  hardware?: HardwareInfo
 }
 
 /** Validation failures carry a dictionary key; transport failures carry the error. */
@@ -46,7 +48,7 @@ const REPO_SOURCES = ['huggingface', 'modelscope'] as const
 type RepoSource = (typeof REPO_SOURCES)[number]
 
 /** The Add model tab. */
-export function AddView({ t, notify, switchTab, refresh }: AddViewProps) {
+export function AddView({ t, notify, switchTab, refresh, hardware }: AddViewProps) {
   // ── Import a local file ───────────────────────────────────────────────
   const [importPath, setImportPath] = useState('')
   const [importMmproj, setImportMmproj] = useState('')
@@ -429,7 +431,7 @@ export function AddView({ t, notify, switchTab, refresh }: AddViewProps) {
                   {t('add.repo.close')}
                 </button>
               </div>
-              <DetailHeader detail={repoDetail} t={t} />
+              <DetailHeader detail={repoDetail} t={t} hardware={hardware} />
               {repoDetail.note !== undefined && repoDetail.note.length > 0
                 ? <p className="lm-note">{repoDetail.note}</p>
                 : null}
@@ -449,6 +451,7 @@ export function AddView({ t, notify, switchTab, refresh }: AddViewProps) {
                 variants={repoDetail.variants}
                 gated={repoDetail.model.gated === true}
                 busyKey={repoVariantBusyKey}
+                hardware={hardware}
                 onDownload={variant => { void downloadVariant(variant) }}
               />
             </div>

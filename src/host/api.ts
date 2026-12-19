@@ -28,6 +28,7 @@ import type {
   SearchResult,
 } from '../shared/contracts.js'
 import type { ResolvedConfig } from './config.js'
+import { classifyProvenance } from './catalog/provenance.js'
 import { errorCode, errorMessage, HttpError, readJsonBody, requiredString, sendError, sendJson, asObject, optionalPositiveInt, optionalString } from './http.js'
 import type { ImportOutcome } from './import.js'
 import type { Logger, RuntimeManager } from './runtime-contract.js'
@@ -184,10 +185,23 @@ function parseRuntimeAction(value: unknown): RuntimeActionRequest {
 export function modelView(
   model: ReturnType<ModelStore['list']>[number],
   runtime: RuntimeManager,
-): InstalledModelView {
+  ): InstalledModelView {
   const state = runtime.states()[model.id]
+  // Repository provenance is display-only and derived on read, so existing
+  // installed models gain publisher/vendor labels without rewriting models.json.
+  const provenance = model.repoId !== undefined
+    && (model.source === 'curated' || model.source === 'huggingface' || model.source === 'modelscope')
+    ? classifyProvenance({
+        repoId: model.repoId,
+        name: model.name,
+        ...(model.source === 'curated' && model.vendor !== undefined ? { vendorHint: model.vendor } : {}),
+      })
+    : undefined
   return {
     ...model,
+    ...(provenance?.publisher !== undefined ? { publisher: provenance.publisher } : {}),
+    ...(provenance?.modelVendor !== undefined ? { modelVendor: provenance.modelVendor } : {}),
+    ...(provenance !== undefined ? { publisherKind: provenance.publisherKind } : {}),
     runtimeStatus: state?.state ?? 'unloaded',
     ...(state?.message === undefined ? {} : { runtimeMessage: state.message }),
   }

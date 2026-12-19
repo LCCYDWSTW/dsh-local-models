@@ -130,6 +130,10 @@ test('HF search: params, gated/audio filtering, buffered pages, caching and toke
     assert.equal(item.gated, false)
     assert.equal(item.curated, false)
     assert.deepEqual(item.inputModalities, ['text'])
+    assert.equal(item.publisher, 'Qwen')
+    assert.equal(item.modelVendor, 'Qwen')
+    assert.equal(item.publisherKind, 'official')
+    assert.equal(item.vendor, 'Qwen', 'legacy vendor stays the uploader')
     // Vision GGUF repo accepted with image capability; audio, gated, private
     // and pure image generation were filtered out.
     const visual = page1.items[1]!
@@ -137,6 +141,10 @@ test('HF search: params, gated/audio filtering, buffered pages, caching and toke
     assert.equal(visual.name, 'Qwen3.8-27B')
     assert.equal(visual.params, '27B')
     assert.deepEqual(visual.inputModalities, ['text', 'image'])
+    assert.equal(visual.vendor, 'unsloth', 'legacy vendor stays the uploader')
+    assert.equal(visual.publisher, 'unsloth')
+    assert.equal(visual.modelVendor, 'Qwen', 'third-party Qwen upload is still a Qwen model')
+    assert.equal(visual.publisherKind, 'community', 'unsloth is not the Qwen official account')
     assert.ok(page1.items.every(entry => entry.gated === false))
     assert.ok(!ids(page1.items).includes('audio/audio.cpp-gguf'))
     assert.ok(!ids(page1.items).includes('org/pure-image-GGUF'))
@@ -285,6 +293,10 @@ test('HF detail: paginated tree, quant grouping, plan, auth headers and gated/er
     assert.equal(detail.model.source, 'huggingface')
     assert.equal(detail.model.repoId, 'Test/Demo-7B-GGUF')
     assert.equal(detail.model.name, 'Demo-7B')
+    assert.equal(detail.model.publisher, 'Test')
+    assert.equal(detail.model.vendor, 'Test', 'legacy uploader vendor preserved')
+    assert.equal(detail.model.modelVendor, undefined, 'unknown brand must not be invented')
+    assert.equal(detail.model.publisherKind, 'community')
     assert.equal(detail.model.license, 'mit')
     assert.equal(detail.model.params, '7B')
     assert.deepEqual(detail.model.inputModalities, ['text', 'image'])
@@ -318,7 +330,10 @@ test('HF detail: paginated tree, quant grouping, plan, auth headers and gated/er
     }
     assert.equal(treeRequests(), 2, 'should follow Link cursor to page 2')
     // Second detail is cached.
-    await catalog.detail({ source: 'huggingface', repoId: 'Test/Demo-7B-GGUF' })
+    const cached = await catalog.detail({ source: 'huggingface', repoId: 'Test/Demo-7B-GGUF' })
+    assert.equal(cached.model.publisher, 'Test')
+    assert.equal(cached.model.publisherKind, 'community')
+    assert.equal(cached.model.modelVendor, undefined, 'clone/detail cache must preserve provenance fields')
     assert.equal(treeRequests(), 2)
     // Explicit commit revision is honored.
     const other = await catalog.detail({ source: 'huggingface', repoId: 'Test/Demo-7B-GGUF', revision: OTHER })
@@ -528,11 +543,18 @@ test('ModelScope search/detail/plan: page guards, commit pinning, files and erro
     assert.equal(mapped.licenseUrl, `${mock.base}/models/Qwen/Qwen3-8B-GGUF`)
     assert.equal(mapped.source, 'modelscope')
     assert.deepEqual(mapped.inputModalities, ['text'])
+    assert.equal(mapped.publisher, 'Qwen')
+    assert.equal(mapped.modelVendor, 'Qwen')
+    assert.equal(mapped.publisherKind, 'official')
+    assert.equal(mapped.vendor, 'Qwen', 'legacy vendor preserved')
     // Vision GGUF result comes from the same downloads-sorted stream.
     const mappedVisual = found.items[1]!
     assert.equal(mappedVisual.vendor, 'ggml-org')
     assert.equal(mappedVisual.name, 'Qwen2.5-VL-3B-Instruct')
     assert.deepEqual(mappedVisual.inputModalities, ['text', 'image'])
+    assert.equal(mappedVisual.publisher, 'ggml-org')
+    assert.equal(mappedVisual.modelVendor, 'Qwen')
+    assert.equal(mappedVisual.publisherKind, 'community', 'ggml-org upload of Qwen is community, not official')
     assert.ok(found.items.every(item => item.gated === false && item.private !== true))
     assert.ok(!ids(found.items).includes('org/image-gen-GGUF'))
     assert.ok(!ids(found.items).includes('org/audio-GGUF'))
@@ -557,6 +579,9 @@ test('ModelScope search/detail/plan: page guards, commit pinning, files and erro
     assert.equal(detail.model.source, 'modelscope')
     assert.equal(detail.model.name, 'Qwen3-8B')
     assert.equal(detail.model.vendor, 'Qwen')
+    assert.equal(detail.model.publisher, 'Qwen')
+    assert.equal(detail.model.modelVendor, 'Qwen')
+    assert.equal(detail.model.publisherKind, 'official')
     assert.equal(detail.model.params, '8.2B')
     assert.deepEqual(detail.model.inputModalities, ['text'], 'text repo stays text-only')
     assert.deepEqual(detail.variants.map(v => v.id), ['Q4_K_M'])
@@ -677,13 +702,72 @@ test('curated catalog: offline search, filters, pagination, detail and dual-sour
   }
   assert.deepEqual(tiny.items.find(item => item.repoId === 'ggml-org/SmolVLM-256M-Instruct-GGUF')?.inputModalities, ['text', 'image'])
   assert.deepEqual(tiny.items.find(item => item.repoId === 'Qwen/Qwen2.5-0.5B-Instruct-GGUF')?.inputModalities, ['text'])
+  const tinySmol = tiny.items.find(item => item.repoId === 'ggml-org/SmolVLM-256M-Instruct-GGUF')!
+  assert.equal(tinySmol.publisher, 'ggml-org')
+  assert.equal(tinySmol.modelVendor, 'Hugging Face')
+  assert.equal(tinySmol.publisherKind, 'community')
+  assert.equal(tinySmol.vendor, 'Hugging Face', 'legacy curated vendor is still the brand')
+  const tinyQwen = tiny.items.find(item => item.repoId === 'Qwen/Qwen2.5-0.5B-Instruct-GGUF')!
+  assert.equal(tinyQwen.publisher, 'Qwen')
+  assert.equal(tinyQwen.publisherKind, 'official')
+  const tinyGemma = tiny.items.find(item => item.repoId === 'unsloth/gemma-3-1b-it-GGUF')!
+  assert.equal(tinyGemma.publisher, 'unsloth')
+  assert.equal(tinyGemma.modelVendor, 'Google')
+  assert.equal(tinyGemma.publisherKind, 'community')
 
-  const meta = await catalog.search({ source: 'curated', vendor: 'Meta' })
-  assert.equal(meta.items.length, 1)
-  assert.equal(meta.items[0]!.vendor, 'Meta')
-  assert.equal(meta.items[0]!.repoId, 'bartowski/Meta-Llama-3.1-8B-Instruct-GGUF')
-  assert.equal(meta.items[0]!.license, 'llama3.1')
-  assert.match(meta.note ?? '', /离线精选目录/)
+  // `vendor` is the legacy wire name for the publisher (repo owner) filter.
+  const qwenOfficial = await catalog.search({ source: 'curated', vendor: 'Qwen' })
+  assert.deepEqual(ids(qwenOfficial.items).sort(), ['Qwen/Qwen2.5-0.5B-Instruct-GGUF', 'Qwen/Qwen3-8B-GGUF'])
+  assert.ok(qwenOfficial.items.every(item => item.publisher === 'Qwen' && item.publisherKind === 'official' && item.modelVendor === 'Qwen' && item.vendor === 'Qwen'))
+  assert.deepEqual(ids((await catalog.search({ source: 'curated', vendor: 'qwen' })).items), ids(qwenOfficial.items), 'publisher filter is case-insensitive')
+
+  const unsloth = await catalog.search({ source: 'curated', vendor: 'unsloth' })
+  assert.deepEqual(ids(unsloth.items).sort(), [
+    'unsloth/DeepSeek-R1-Distill-Qwen-7B-GGUF',
+    'unsloth/Phi-4-mini-instruct-GGUF',
+    'unsloth/gemma-3-1b-it-GGUF',
+    'unsloth/gpt-oss-20b-GGUF',
+  ])
+  const brandByRepo = new Map(unsloth.items.map(item => [item.repoId, item]))
+  assert.equal(brandByRepo.get('unsloth/DeepSeek-R1-Distill-Qwen-7B-GGUF')?.modelVendor, 'DeepSeek')
+  assert.equal(brandByRepo.get('unsloth/DeepSeek-R1-Distill-Qwen-7B-GGUF')?.vendor, 'DeepSeek', 'legacy brand vendor preserved')
+  assert.equal(brandByRepo.get('unsloth/gemma-3-1b-it-GGUF')?.modelVendor, 'Google')
+  assert.equal(brandByRepo.get('unsloth/Phi-4-mini-instruct-GGUF')?.modelVendor, 'Microsoft')
+  assert.equal(brandByRepo.get('unsloth/gpt-oss-20b-GGUF')?.modelVendor, 'OpenAI')
+  assert.ok(unsloth.items.every(item => item.publisher === 'unsloth' && item.publisherKind === 'community'))
+
+  const bartowski = await catalog.search({ source: 'curated', vendor: 'bartowski' })
+  assert.deepEqual(ids(bartowski.items).sort(), [
+    'bartowski/Meta-Llama-3.1-8B-Instruct-GGUF',
+    'bartowski/Mistral-7B-Instruct-v0.3-GGUF',
+  ])
+  assert.ok(bartowski.items.every(item => item.publisher === 'bartowski' && item.publisherKind === 'community'))
+  const metaLlama = bartowski.items.find(item => item.repoId === 'bartowski/Meta-Llama-3.1-8B-Instruct-GGUF')!
+  assert.equal(metaLlama.modelVendor, 'Meta')
+  assert.equal(metaLlama.vendor, 'Meta')
+  assert.equal(metaLlama.publisherKind, 'community', 'bartowski is a community quantizer, not Meta')
+
+  const ggml = await catalog.search({ source: 'curated', vendor: 'ggml-org' })
+  assert.deepEqual(ids(ggml.items).sort(), ['ggml-org/Qwen2.5-VL-3B-Instruct-GGUF', 'ggml-org/SmolVLM-256M-Instruct-GGUF'])
+  assert.ok(ggml.items.every(item => item.publisher === 'ggml-org' && item.publisherKind === 'community'))
+  assert.equal(ggml.items.find(item => item.repoId === 'ggml-org/Qwen2.5-VL-3B-Instruct-GGUF')?.modelVendor, 'Qwen')
+  assert.equal(ggml.items.find(item => item.repoId === 'ggml-org/SmolVLM-256M-Instruct-GGUF')?.modelVendor, 'Hugging Face')
+
+  // Old brand values must not be treated as publisher filters.
+  for (const brand of ['Meta', 'Google', 'DeepSeek', 'Mistral', 'Microsoft', 'OpenAI', 'Hugging Face']) {
+    assert.deepEqual((await catalog.search({ source: 'curated', vendor: brand })).items, [], `brand ${brand} is not a publisher account here`)
+  }
+  // Query search still matches brands through the preserved haystack (entry.vendor/tags/name).
+  const metaQuery = await catalog.search({ source: 'curated', query: 'Meta' })
+  assert.ok(ids(metaQuery.items).includes('bartowski/Meta-Llama-3.1-8B-Instruct-GGUF'))
+  const metaQueryItem = metaQuery.items.find(item => item.repoId === 'bartowski/Meta-Llama-3.1-8B-Instruct-GGUF')!
+  assert.equal(metaQueryItem.vendor, 'Meta')
+  assert.equal(metaQueryItem.modelVendor, 'Meta')
+  assert.equal(metaQueryItem.publisher, 'bartowski')
+  assert.equal(metaQueryItem.publisherKind, 'community')
+  assert.match(metaQuery.note ?? '', /离线精选目录/)
+  const brandQuery = await catalog.search({ source: 'curated', query: 'Hugging Face' })
+  assert.ok(ids(brandQuery.items).includes('ggml-org/SmolVLM-256M-Instruct-GGUF'))
   assert.deepEqual((await catalog.search({ source: 'curated', vendor: 'Nope' })).items, [])
 
   const page1 = await catalog.search({ source: 'curated', limit: 3, page: 1 })
@@ -704,6 +788,10 @@ test('curated catalog: offline search, filters, pagination, detail and dual-sour
   const detail = await catalog.detail({ source: 'curated', repoId: 'Qwen/Qwen3-8B-GGUF' })
   assert.equal(detail.model.source, 'curated')
   assert.equal(detail.model.name, 'Qwen3-8B')
+  assert.equal(detail.model.publisher, 'Qwen')
+  assert.equal(detail.model.modelVendor, 'Qwen')
+  assert.equal(detail.model.publisherKind, 'official')
+  assert.equal(detail.model.vendor, 'Qwen')
   assert.equal(detail.revision, '7c41481f57cb95916b40956ab2f0b139b296d974')
   assert.equal(detail.pageUrl, 'https://huggingface.co/Qwen/Qwen3-8B-GGUF')
   assert.ok(detail.variants.length >= 5)
@@ -716,6 +804,9 @@ test('curated catalog: offline search, filters, pagination, detail and dual-sour
   assert.match(detail.note ?? '', /离线精选/)
   const byId = await catalog.detail({ source: 'curated', repoId: 'qwen3-8b' })
   assert.equal(byId.model.repoId, 'Qwen/Qwen3-8B-GGUF')
+  assert.equal(byId.model.publisher, 'Qwen', 'cached/detail clone keeps provenance')
+  assert.equal(byId.model.modelVendor, 'Qwen')
+  assert.equal(byId.model.publisherKind, 'official')
   assert.equal(byId.variants[0]!.sizeBytes, 5027783488)
 
   const plan = await catalog.downloadPlan({ source: 'curated', repoId: 'Qwen/Qwen3-8B-GGUF', quant: 'Q4_K_M' })
@@ -757,6 +848,10 @@ test('curated catalog: offline search, filters, pagination, detail and dual-sour
   const vlEntry = 'ggml-org/Qwen2.5-VL-3B-Instruct-GGUF'
   const vlDetail = await catalog.detail({ source: 'curated', repoId: vlEntry })
   assert.deepEqual(vlDetail.model.inputModalities, ['text', 'image'])
+  assert.equal(vlDetail.model.publisher, 'ggml-org')
+  assert.equal(vlDetail.model.modelVendor, 'Qwen')
+  assert.equal(vlDetail.model.publisherKind, 'community', 'ggml-org is not the official Qwen account')
+  assert.equal(vlDetail.model.vendor, 'Qwen', 'legacy brand field preserved')
   assert.match(vlDetail.note ?? '', /含视觉投影文件/)
   assert.deepEqual(vlDetail.variants.map(variant => variant.id), ['Q4_K_M', 'Q8_0', 'F16'])
   const vlQ4 = vlDetail.variants[0]!
@@ -783,6 +878,10 @@ test('curated catalog: offline search, filters, pagination, detail and dual-sour
   assert.equal(vlMsReq.source, 'modelscope')
 
   const smolDetail = await catalog.detail({ source: 'curated', repoId: 'ggml-org/SmolVLM-256M-Instruct-GGUF' })
+  assert.equal(smolDetail.model.publisher, 'ggml-org')
+  assert.equal(smolDetail.model.modelVendor, 'Hugging Face')
+  assert.equal(smolDetail.model.publisherKind, 'community')
+  assert.equal(smolDetail.model.vendor, 'Hugging Face')
   assert.deepEqual(smolDetail.variants.map(variant => variant.id), ['Q8_0', 'F16'])
   assert.deepEqual(smolDetail.variants[0]!.files.map(file => [file.path, file.role ?? 'model']), [
     ['SmolVLM-256M-Instruct-Q8_0.gguf', 'model'],
@@ -853,6 +952,10 @@ test('HF text-only repo: no projector pairing, role stays absent, inputModalitie
     assert.equal(detail.revision, COMMIT)
     assert.deepEqual(detail.model.inputModalities, ['text'])
     assert.equal(detail.model.name, 'Text-7B')
+    assert.equal(detail.model.vendor, 'Test')
+    assert.equal(detail.model.publisher, 'Test')
+    assert.equal(detail.model.modelVendor, undefined)
+    assert.equal(detail.model.publisherKind, 'community')
     assert.deepEqual(detail.variants.map(v => v.id), ['Q4_K_M'])
     const q4 = detail.variants[0]!
     assert.equal(q4.sizeBytes, 3000, 'no projector is added to a text-only repo')
@@ -961,6 +1064,9 @@ test('ModelScope visual repo: search + detail + plan pair mmproj by exact quant 
     const visualItem = found.items[1]!
     assert.equal(visualItem.name, 'VL-7B')
     assert.equal(visualItem.vendor, 'Demo')
+    assert.equal(visualItem.publisher, 'Demo')
+    assert.equal(visualItem.modelVendor, undefined, 'unrecognized brand is not guessed')
+    assert.equal(visualItem.publisherKind, 'community')
     assert.equal(visualItem.params, '7B')
     assert.deepEqual(visualItem.inputModalities, ['text', 'image'])
     assert.ok(!ids(found.items).includes('org/vlm'), 'visual repo without GGUF evidence is filtered')
@@ -969,6 +1075,10 @@ test('ModelScope visual repo: search + detail + plan pair mmproj by exact quant 
     const detail = await catalog.detail({ source: 'modelscope', repoId: 'Demo/VL-7B-GGUF' })
     assert.equal(detail.revision, COMMIT)
     assert.equal(detail.model.name, 'VL-7B')
+    assert.equal(detail.model.vendor, 'Demo')
+    assert.equal(detail.model.publisher, 'Demo')
+    assert.equal(detail.model.modelVendor, undefined)
+    assert.equal(detail.model.publisherKind, 'community')
     assert.deepEqual(detail.model.inputModalities, ['text', 'image'])
     assert.match(detail.note ?? '', /mmproj 视觉投影/)
     assert.deepEqual(detail.variants.map(v => v.id), ['Q4_K_M', 'Q8_0'])

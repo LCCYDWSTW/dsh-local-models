@@ -7,6 +7,7 @@ import type { CatalogModel } from '../../shared/contracts.js'
 import type { RepoFile } from './types.js'
 import { displayModelName, guessParams } from './quant.js'
 import { encodePathSegments } from './paths.js'
+import { classifyProvenance } from './provenance.js'
 
 export const HF_TEXT_PIPELINES: readonly string[] = ['text-generation', 'text2text-generation', 'conversational']
 /** Visual GGUF pipelines accepted only with evidence that the repo ships GGUF files. */
@@ -193,12 +194,16 @@ export function mapHfSearchItem(raw: HfModelRaw, pageBase = 'https://huggingface
   }
   const pageUrl = `${trimEndpoint(pageBase)}/${hfModelPath(id)}`
   const name = displayModelName(id)
+  const provenance = classifyProvenance({ repoId: id, name, tags })
   const sizeCandidates = [finiteNumber(raw.gguf?.totalFileSize), finiteNumber(raw.gguf?.total)].filter((value): value is number => value !== undefined && value > 0)
   const model: CatalogModel = {
     source: 'huggingface',
     repoId: id,
     name,
     vendor: nonEmptyString(raw.author) ?? id.slice(0, id.indexOf('/')),
+    ...(provenance.publisher !== undefined ? { publisher: provenance.publisher } : {}),
+    ...(provenance.modelVendor !== undefined ? { modelVendor: provenance.modelVendor } : {}),
+    publisherKind: provenance.publisherKind,
     ...(hfFamilyOf(raw) ? { family: hfFamilyOf(raw) } : {}),
     ...(nonEmptyString(raw.cardData?.short_description) ? { description: nonEmptyString(raw.cardData?.short_description)!.slice(0, 400) } : {}),
     ...(finiteNumber(raw.downloads) !== undefined ? { downloads: finiteNumber(raw.downloads) } : {}),

@@ -15,7 +15,7 @@ body:
     attributes:
       label: Plugin version
       description: Shown on the Plugins page or the Local models page.
-      placeholder: "1.1.0"
+      placeholder: "1.2.0"
     validations:
       required: true
   - type: input
@@ -88,6 +88,12 @@ body:
     attributes:
       label: Vision details (if relevant)
       description: If the problem involves images, describe the attachment (type, dimensions, from DSH), whether the model has a paired mmproj, and the exact error or reply. Do not attach private images.
+  - type: input
+    id: provenance
+    attributes:
+      label: Shown publisher / source badges (if relevant)
+      description: The publisher chip, the Official or Third-party badge, and any original-vendor chip you saw. These labels are rule-based hints, not a verification result.
+      placeholder: "e.g. publisher: unsloth · Third-party · Vendor: Qwen"
   - type: textarea
     id: steps
     attributes:

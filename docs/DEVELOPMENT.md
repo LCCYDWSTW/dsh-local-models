@@ -84,8 +84,8 @@ npm run typecheck
 | --- | --- |
 | `tests/adapter.test.ts` | The adapter end to end against a local OpenAI-SSE mock: auth/attribution headers, light/standard request bodies, streaming text/reasoning/tool calls, usage, errors, cancellation, mode switching. |
 | `tests/adapter-raw.test.ts` | Pure adapter pieces: SSE parsing, history shaping, chunk translation, usage/error classification, URL joining, metadata reads, pre-load cancellation. |
-| `tests/catalog-parse.test.ts` | Quant parsing/grouping, projector (`mmproj`) parsing/pairing and preference order, vision `inputModalities`, URL builders, response mappers, generated curated-data sanity (10 entries incl. 2 vision, no network). |
-| `tests/catalog.test.ts` | `CatalogService` with mock HF/ModelScope servers: search (text + vision pipelines), detail/tree pagination, projector pairing/role/size, gated errors, retries, cache, curated search and vision plans. |
+| `tests/catalog-parse.test.ts` | Quant parsing/grouping, projector (`mmproj`) parsing/pairing and preference order, vision `inputModalities`, URL builders, response mappers, source-classification/provenance mapping, generated curated-data sanity (10 entries incl. 2 vision, 2 official, no network). |
+| `tests/catalog.test.ts` | `CatalogService` with mock HF/ModelScope servers: search (text + vision pipelines), publisher-owner filtering, provenance fields, detail/tree pagination, projector pairing/role/size, gated errors, retries, cache, curated search and vision plans. |
 | `tests/downloads.test.ts` | `DownloadManager` against local mock servers: URL/repo plans, multi-file plans incl. `role: 'mmproj'`, Range resume, 200 restart, SHA-256/magic checks, pause/resume/cancel/retry/dismiss, persistence across restart, traversal rejection. |
 | `tests/runtime-unit.test.ts` | Runtime units: preset generation, `--version` parsing, candidate priority, router model extraction, load diagnostics, error formatting, hardware parsing/caching, process-tree termination. |
 | `tests/runtime-installer.test.ts` | Offline installer tests with tiny synthetic zip/tar.gz archives: manifest pinning and ordering, install/reuse, concurrent installs, progress, fallbacks, checksum/size rejection, archive traversal/symlink rejection, host allow-list, cancellation, platform support. |
@@ -95,7 +95,8 @@ npm run typecheck
 | `tests/history.test.ts` | Vision request shaping: `supportsImageInput` / modalities, `IMAGE_REQUEST_LIMITS` and proportional targets, retained image collection, `readImageRequest` calls, data-URL conversion, placeholder degradation and attachment errors. |
 | `tests/import.test.ts` | Local import with/without `mmprojPath`: path/naming/header validation, no copy, recorded roles and `inputModalities`, duplicate main/projector conflicts (no silent upgrade), native-context clamping. |
 | `tests/store.test.ts` | Store record normalization: `inputModalities` defaults/validation for older records, file roles, update/removal behaviour. |
-| `tests/client.test.mjs` | Client pure helpers, dictionary completeness, key copy, publisher dropdown/source-hint wiring, vision badge/import-field wiring and bundle-related checks (plain Node test). |
+| `tests/provenance.test.ts` | Publisher/model-vendor classification rules (7 tests): official handles, vendor inference and aliases, unknown brands stay `community`, curated hint semantics, guarded names (`ollama`, `TinyLlama`, …), `publisherFromRepoId`. |
+| `tests/client.test.mjs` | **27 tests**: client pure helpers (including the minimum-memory estimate/fit), dictionary completeness, key copy, publisher dropdown/source-hint wiring, provenance badges/legend, memory-chip wiring, vision badge/import-field wiring and bundle-related checks (plain Node test). |
 
 ### Runtime integration test
 
@@ -103,7 +104,7 @@ npm run typecheck
 
 ### Vision integration test
 
-`tests/vision.test.ts` (added in 1.1.0) is opt-in and skipped unless both variables point at real files (≥ 1 KiB):
+`tests/vision.test.ts` is opt-in and skipped unless both variables point at real files (≥ 1 KiB):
 
 - `DSH_LOCAL_MODELS_TEST_VISION_GGUF` — a vision GGUF, e.g. `SmolVLM-256M-Instruct-Q8_0.gguf`;
 - `DSH_LOCAL_MODELS_TEST_VISION_MMPROJ` — its paired projector, e.g. `mmproj-SmolVLM-256M-Instruct-Q8_0.gguf`.
@@ -121,7 +122,9 @@ $env:DSH_LOCAL_MODELS_TEST_VISION_MMPROJ = 'D:\models\mmproj-SmolVLM-256M-Instru
 npm run test:unit
 ```
 
-On the release machine's Windows run, with all optional real models configured, the full local suite passed **165/165 tests** (the text runtime integration plus the SmolVLM real-image vision integration; the vision round trip took ~3.4 s warm). CI leaves all test-model variables unset, so both the text and vision real-runtime integration tests are skipped there: **163 passed + 2 skipped**. The suite stays offline.
+On the release machine's Windows run, with all optional real models configured, the full local suite passed **175/175 tests** (the text runtime integration plus the SmolVLM real-image vision integration; the vision round trip took ~3.4 s warm). CI leaves all test-model variables unset, so both the text and vision real-runtime integration tests are skipped there: **173 passed + 2 skipped**. The suite stays offline.
+
+To reproduce the two runs locally: leave the three test-model variables unset for the CI-equivalent run, or set them as shown above (plus `DSH_LOCAL_MODELS_TEST_VISION_*` for vision) for the full 175-test run. There are no new environment variables in 1.2.0; provenance and the memory hint are pure and need no model files or network.
 
 ## 5. Manual testing in DSH
 
@@ -196,6 +199,8 @@ The pin lives in `src/host/runtime-manifest.ts` (`RUNTIME_RELEASE_TAG`, `RUNTIME
 - Local vision import: `src/host/import.ts` (`mmprojPath`, projector-name and conflict rules, no copy); `tests/import.test.ts` and `tests/store.test.ts` cover it.
 - Image input: `src/host/history.ts` (`IMAGE_REQUEST_LIMITS`, `prepareImageUrls`, `readImageRequest`, `image_url` data URLs, placeholder degradation, `UNSUPPORTED_CONTENT` errors), `src/host/adapter.ts` (`resolveAttachments`), and optional `attachments` service injection in `src/host/index.ts`. `tests/history.test.ts` and `tests/vision.test.ts` cover the non-network and real paths.
 - Runtime vision: `buildModelsPreset()` writes `mmproj = <path>` for models with a projector file; `ensureModelLoaded()` checks the projector exists and surfaces llama-server load diagnostics when the projector is missing or mismatched.
+- Provenance: `src/host/catalog/provenance.ts` (`VENDOR_RULES`, `classifyProvenance`, `resolveVendorHint`, `publisherFromRepoId`); HF/ModelScope mappers and curated entries attach `publisher`/`modelVendor`/`publisherKind`; `modelView()` derives the same fields for installed cards without persisting them. `query` may match brand names, while the legacy `vendor` search field matches the repository owner. Add a rule/test when a new vendor registry entry is needed, and never turn a rule into a claim of platform certification. `tests/provenance.test.ts`, `catalog-parse`/`catalog` and `client.test.mjs` cover it.
+- Minimum-memory hint: `estimateMinMemoryBytes`, `machineMemoryTarget`, `machineMemoryFit` in `src/client/pure.ts` (15% / 768 MiB floor; VRAM when reported, else total RAM); `LocalModelsPage` passes `state.hardware` to `CatalogView`/`AddView` → result cards, `DetailHeader` and `QuantList`. It is advisory only: never disable actions or gate downloads/runs. Keep the copy/labels in both dictionaries and the caveats in the READMEs accurate if the formula changes.
 - Runtime launch args/preset: `src/host/runtime.ts` (`buildModelsPreset`, `startRouterInternal`). Behaviour that depends on router responses should be covered by `tests/runtime-unit.test.ts` or the integration test.
 - Runtime installer: pinned manifest + allow-listed hosts + safe extraction. New archive types/paths need traversal and symlink tests.
 - Compaction bridge: `src/host/compaction.ts`; `syncCompactionPolicies` is called from `index.ts` on model-set changes and from the `GET /state` read hook (`onStateRead`), never from the startup transaction. It may only edit a **top-level, live** `compaction-basic` row (`entry.fiber !== undefined`); DSH Desktop 0.3.0-rc.3 embeds compaction in agent presets (nested entries have no live fiber) and is intentionally left untouched. Keep it best-effort and never let a config-edit failure break model operations. If you change the eligibility rules or formulas, update both READMEs and the tests in `tests/compaction.test.ts`.
@@ -223,9 +228,9 @@ The release is driven by a version tag. There is **no npm publish step and no np
 2. Run locally: `npm ci`, `npm test`, `npm run verify`.
 3. Commit the release, then create and push a tag matching the package version with a leading `v`:
    ```bash
-   git tag v1.1.0
+   git tag v1.2.0
    git push origin main
-   git push origin v1.1.0
+   git push origin v1.2.0
    ```
 4. The workflow (permissions `contents: write`) checks that the tag equals `package.json`'s version (fails before building on a mismatch), runs `npm ci`, `npm run build`, `npm test`, `npm run verify`, runs `npm pack`, writes `SHA256SUMS.txt`, and attaches both files to the GitHub Release for that tag. The built-in `GITHUB_TOKEN` is used through `GH_TOKEN`; no repository secrets are required.
 5. Re-running the workflow for the same tag uploads the assets again (the workflow creates the release if missing and uploads with `--clobber` otherwise).

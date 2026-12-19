@@ -11,7 +11,7 @@
 
 ## 这是什么
 
-`dsh-local-models` 为 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）增加一个 **设置 → 本地模型** 页面，并注册一个名为 `local-models` 的原生 DSH LLM Provider。在这个页面里，你可以搜索内置的锁定精选、Hugging Face 或 ModelScope，选择量化版本并断点续传下载、校验；也可以导入本机已有的 `.gguf` 文件；下载完成后，在插件托管的 llama.cpp `llama-server` 运行时上启动或关闭模型。自 **1.1.0** 起还支持**本地视觉 GGUF 模型**：带配套视觉投影文件（`mmproj`）的模型可以在普通 DSH 对话里接收图片附件，并在这台电脑上完成识图。
+`dsh-local-models` 为 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）增加一个 **设置 → 本地模型** 页面，并注册一个名为 `local-models` 的原生 DSH LLM Provider。在这个页面里，你可以搜索内置的锁定精选、Hugging Face 或 ModelScope，选择量化版本并断点续传下载、校验；也可以导入本机已有的 `.gguf` 文件；下载完成后，在插件托管的 llama.cpp `llama-server` 运行时上启动或关闭模型。自 **1.2.0** 起还支持**本地视觉 GGUF 模型**：带配套视觉投影文件（`mmproj`）的模型可以在普通 DSH 对话里接收图片附件，并在这台电脑上完成识图。
 
 已安装的模型通过 DSH 自己的 LLM 注册表暴露，因此会自动出现在输入框下方的原生模型选择器以及 `/model` 菜单里——没有另一套聊天窗口。对话与图片附件只会发送给本机的运行时：使用本地模型不需要云端 API Key，插件也不收集任何遥测数据。
 
@@ -21,7 +21,9 @@
 
 - **设置页**——「模型库 / 已安装 / 添加模型」三个标签页，实时显示引擎和硬件状态、下载任务进度，支持中英文界面，并适配浅色/深色主题。
 - **内置精选目录**——10 个锁定 GGUF 模型，覆盖文字与视觉：Qwen、DeepSeek、Llama、Gemma、Mistral、Phi、gpt-oss，外加两个来自 `ggml-org` 的视觉模型（`Qwen2.5-VL-3B-Instruct`、`SmolVLM-256M-Instruct`）。其中 3 个在推荐量化下小于 1 GB；两个视觉条目的推荐大小已计入配套 `mmproj`。每个精选文件都锁定到具体提交、字节大小与 SHA-256；每个精选条目同时锁定 Hugging Face 与 ModelScope 两个来源（两边文件集合、大小与哈希必须一致），主来源失败时会自动切换备用来源。
-- **在线搜索**——搜索 Hugging Face / ModelScope 公开仓库（支持文字与视觉：接受 `image-text-to-text` / `visual-question-answering` 流水线的 GGUF 仓库），查看仓库中的 GGUF 文件，按量化分组（包括多分片；视觉量化会列出并计入自动配对的 `mmproj`），用紧凑的「发布者」下拉筛选当前结果，下载前即可查看许可证信息。「视觉 / Vision」徽标标注支持图片输入的模型；来源选择器下方附有简短说明：**精选**是内置、已校验、可离线浏览的目录；在线结果是公开仓库，其发布者是上传仓库的作者或组织，不一定是模型原厂。
+- **在线搜索**——搜索 Hugging Face / ModelScope 公开仓库（支持文字与视觉：接受 `image-text-to-text` / `visual-question-answering` 流水线的 GGUF 仓库），查看仓库中的 GGUF 文件，按量化分组（包括多分片；视觉量化会列出并计入自动配对的 `mmproj`），用紧凑的「发布者」下拉筛选当前结果，下载前即可查看许可证信息。结果与详情会显示**发布者**（仓库所有者）、**原厂官方 / 第三方社区**徽标，以及与原厂不同时的原厂提示；下方附有简短来源图例。详见[如何看原厂、官方与第三方/社区上传](#如何看原厂官方与第三方社区上传)。「视觉 / Vision」徽标仅表示带配套视觉投影，与来源无关。
+- **来源标识（1.2.0）**——每个目录结果都会区分：模型原厂（`modelVendor`）、仓库发布者（`publisher`，即 owner/上传账号）与发布者类型（`publisherKind`）：只有发布者是该原厂已知官方账号时才标 `official`，其余一律 `community`（第三方量化、团队/实验室、个人及未识别品牌）。「发布者」下拉对所有来源都按仓库 owner 过滤。这些是插件内置识别规则，不是平台认证，也不是质量评级。
+- **最小显存提示（1.2.0）**——模型库结果卡、详情与每个量化行都会显示按文件大小（含配对 `mmproj`）计算的**下界**估算：`sizeBytes + max(sizeBytes × 0.15, 768 MiB)`，并与本机显存（未报告显存时用系统内存）比较。明显超出时会显示警示 chip，但不会禁用任何按钮，也不改变下载或运行。
 - **安全、可续传的下载**——单队列，重启后仍保留任务；HTTP `Range` 断点续传（校验 `206`，若源站返回 `200` 则只重新下载该文件）；暂停/继续/取消/重试/移除；完成后校验大小、SHA-256 与 `GGUF` 文件头；手动跟随重定向并只对同源请求携带鉴权；另支持可选 SHA-256 的直链下载。视觉量化是多文件下载：主模型与配对的 `mmproj` 会一起下载、校验并安装。
 - **托管 llama.cpp 运行时**——一键安装锁定的官方 llama.cpp **b13146**（Windows x64、Linux x64、macOS arm64/x64）：资源地址、字节大小与 SHA-256 均来自固定清单，校验通过后才解压；zip/tar.gz 安全解压，暂存目录原子替换，无需管理员权限。也可以使用已有的 `llama-server`（自动探测或手动配置）；b12823 用于实际加载/对话验证，b13146 已真实安装并通过 `--version` 验证。
 - **Router 生命周期**——单个惰性启动的 `llama-server` router 为全部已安装模型服务；支持启动/关闭模型、模型变更后重载预设、首次对话按需加载、轮询状态，以及确定性地归还显存（连同完整子进程树一起回收）。
@@ -38,13 +40,14 @@
 - **Node.js ≥ 22.19** 为包声明的运行要求；CI 与已验证的构建使用 **Node 24**。
 - 受运行时安装器支持的 64 位平台（见下表），或自行准备兼容的 `llama-server`。
 - 通过命令行安装插件时需要 **pnpm**（DSH Desktop / Web 的「插件」页使用 DSH 自带的包管理器）。
-- 支持 **GGUF 文字模型**与**带配套 `mmproj` 投影文件的视觉 GGUF 模型**（前提是 llama.cpp 支持该架构）。1.1.0 不包含音频/视频输入、图片编辑或生成、训练或微调。
+- 支持 **GGUF 文字模型**与**带配套 `mmproj` 投影文件的视觉 GGUF 模型**（前提是 llama.cpp 支持该架构）。1.2.0 不包含音频/视频输入、图片编辑或生成、训练或微调。
 
 **已在真实应用中验证**
 
 - **Windows 11 x64 + NVIDIA GeForce RTX 4060 Laptop GPU（8 GB 显存）**、DSH Desktop 0.3.0-rc.3，通过真实插件 API 验证：插件从本机绝对目录安装并启用；「本地模型」设置分区成功实时注册；精选目录完整显示 10 个条目；真实 ModelScope 搜索成功；本机 Qwen3-1.7B GGUF 按路径导入，并在托管的 `llama-server` router（b12823）上完成启动 → 对话 → 关闭；精选 Qwen2.5-0.5B-Instruct（491 MB）经 ModelScope 回退下载成功，并通过大小、SHA-256 与 GGUF 校验；暂停/继续与模式切换可用；删除外部导入后原文件保留，重新导入成功。锁定的 b13146 运行时安装成功并通过 `--version` 校验，但未用它跑对话。**b12823**（`$DSH_HOME/tools/llama-b12823`）用于实际加载/对话，**b13146**（`<dataDir>/runtime/llama-b13146`）已安装并通过 `--version` 验证。
 - **真实视觉推理（仅 SmolVLM）**——在同一台 Windows 11 + RTX 4060 8 GB 机器上，**b12823** 通过真实的 runtime 预设（`mmproj = …`）与 `POST /v1/chat/completions` 加载了 `SmolVLM-256M-Instruct-Q8_0.gguf` 与 `mmproj-SmolVLM-256M-Instruct-Q8_0.gguf`。对一张红底、写有 **42** 的图片，模型回答 **“42”**、背景回答 **“Red”**；纯文本对话也正常。加载后约占用 **393 MiB** 显存（Windows 任务管理器口径），卸载后回到约 **10 MiB**。**Qwen2.5-VL-3B-Instruct 本轮没有做真机识图验证**——只在两个源上锁定了元数据与文件，格式相同。
-- 自动化测试默认离线运行，使用本机回环 mock 服务器（另有需要真实 GGUF 与 `llama-server` 的可选集成测试）。在该 Windows 机器上，配置全部可选真实模型后，完整本地测试套件 **165/165 项**全部通过——包括文字 runtime 集成，以及新增的 SmolVLM 真实识图集成（`tests/vision.test.ts`：DSH adapter → 附件读取 → 真实 llama-server + `mmproj`）。CI 默认没有测试模型，两个真实 runtime 集成测试都会跳过：**163 项通过 + 2 项跳过**。
+- **真实搜索结果上的来源分类**——对反馈中的 `Qwen4-35B-A3B` 案例做了真实搜索复核：来自 `unsloth`、`ggml-org`、`strata-engine`、`liu19750505`、`ISTA-DASLab`、`ukisai` 的仓库都识别为 `modelVendor: Qwen` 且 `publisherKind: community`；只有 `Qwen/...` owner 才会是 `official`。同理 `unsloth/gemma-3-1b-it-GGUF` → Google/community，`google/gemma…` → official，`ggml-org/SmolVLM…` → Hugging Face/community，`HuggingFaceTB/SmolVLM…` → official。精选 10 条中只有两个 `Qwen/...` 条目是 `official`，其余 8 条为 `community`。
+- 自动化测试默认离线运行，使用本机回环 mock 服务器（另有需要真实 GGUF 与 `llama-server` 的可选集成测试）。在该 Windows 机器上，配置全部可选真实模型后，完整本地测试套件 **175/175 项**全部通过——包括文字 runtime 集成，以及 SmolVLM 真实识图集成（`tests/vision.test.ts`：DSH adapter → 附件读取 → 真实 llama-server + `mmproj`）。CI 默认没有测试模型，两个真实 runtime 集成测试都会跳过：**173 项通过 + 2 项跳过**。
 - 设置页 UI 有客户端逻辑与文案测试覆盖；本版本不声称做过逐屏、逐像素的视觉验收。
 
 **未做端到端验证的部分**
@@ -69,19 +72,19 @@
 
 ## 安装
 
-> **1.1.0 通过 GitHub Release 分发，不在 npm 上。** 发布工作流会把插件打包并作为 GitHub Release 附件上传，不需要 npm token。当前无法仅凭包名从 npm 源安装。
+> **1.2.0 通过 GitHub Release 分发，不在 npm 上。** 发布工作流会把插件打包并作为 GitHub Release 附件上传，不需要 npm token。当前无法仅凭包名从 npm 源安装。
 
 安装入口就是 DSH 自己的 **插件** 页面（DSH 0.3.0-rc.3：侧边栏 → **插件** → **添加插件**；英文界面：**Plugins** → **Add plugin**）。对话框会先读取你填入的包说明，再用 pnpm 安装，因此插件会成为 DSH profile 的依赖，而不是手工拷贝进去的文件夹。
 
 ### 方式 A——GitHub Release 归档包（推荐）
 
 1. 打开 [Releases](https://github.com/LCCYDWSTW/dsh-local-models/releases) 页面，下载本次发布的附件：
-   - `dsh-local-models-1.1.0.tgz`——由 `npm pack` 生成的安装包（已包含构建好的 Host 与浏览器端文件）；
+   - `dsh-local-models-1.2.0.tgz`——由 `npm pack` 生成的安装包（已包含构建好的 Host 与浏览器端文件）；
    - `SHA256SUMS.txt`——归档包的 SHA-256 校验值。
-   可选校验：Linux/macOS 运行 `sha256sum -c SHA256SUMS.txt`；PowerShell 运行 `Get-FileHash .\dsh-local-models-1.1.0.tgz -Algorithm SHA256` 后核对。
+   可选校验：Linux/macOS 运行 `sha256sum -c SHA256SUMS.txt`；PowerShell 运行 `Get-FileHash .\dsh-local-models-1.2.0.tgz -Algorithm SHA256` 后核对。
    安装请使用 Release `.tgz`。GitHub 自动生成的「Source code」压缩包只是仓库快照，并不是 CI 为本次发布构建并验证的产物。
 2. 在 DSH 中打开侧边栏的 **插件** 页面，点击 **添加插件**。
-3. 在「包名或地址」中填入下载文件的**绝对路径**，例如 `C:\Users\you\Downloads\dsh-local-models-1.1.0.tgz` 或 `/home/you/Downloads/dsh-local-models-1.1.0.tgz`，然后点击 **安装**。
+3. 在「包名或地址」中填入下载文件的**绝对路径**，例如 `C:\Users\you\Downloads\dsh-local-models-1.2.0.tgz` 或 `/home/you/Downloads/dsh-local-models-1.2.0.tgz`，然后点击 **安装**。
 4. DSH 会检查并安装插件（连同唯一运行时依赖 `fflate`），完成后提供 **立即启用**。启用该 bundle；只有对话框提示时才需要重启 DSH。
 5. 打开 **设置 → 本地模型**，确认页面已出现。
 
@@ -103,7 +106,7 @@ npm run build
 0.3.0-rc.3 的 CLI 会把 profile 名之后的参数原样交给 pnpm：
 
 ```powershell
-dsh plugin --profile web add "C:\Users\you\Downloads\dsh-local-models-1.1.0.tgz"
+dsh plugin --profile web add "C:\Users\you\Downloads\dsh-local-models-1.2.0.tgz"
 # 或已构建的源码目录：
 dsh plugin --profile web add "C:\dev\dsh-local-models"
 ```
@@ -114,11 +117,11 @@ dsh plugin --profile web add "C:\dev\dsh-local-models"
 
 - 在 DSH 0.3.0-rc.3（Desktop）中，插件以 **本机绝对目录** 的方式安装并启用在 desktop profile 中，记录为 `link:` 依赖。
 - 0.3.0-rc.3 插件管理器的「添加插件」对话框接受包名、Git 地址、tarball 与绝对本地路径；其 spec 解析器（接受本地 `.tgz` 路径、tarball URL 和 Git URL）在编写本指南时已核对。
-- **直接从 Git URL 安装没有在 1.1.0 上实际验证过。** 由于 1.1.0 不在 npm 上，也无法通过 npm 源安装。为了使用最稳妥的路径，请用方式 A 的本地 `.tgz` 路径或方式 B 的本地目录。
+- **直接从 Git URL 安装没有在 1.2.0 上实际验证过。** 由于 1.2.0 不在 npm 上，也无法通过 npm 源安装。为了使用最稳妥的路径，请用方式 A 的本地 `.tgz` 路径或方式 B 的本地目录。
 
 ### 验证与更新
 
-- 「插件」页面应显示 `dsh-local-models` 1.1.0 已启用，`local-models` 行正在运行。
+- 「插件」页面应显示 `dsh-local-models` 1.2.0 已启用，`local-models` 行正在运行。
 - 更新方式：在「插件」页面卸载后，安装新版本的 Release `.tgz`（或重新添加构建后的目录）。模型、下载任务与运行时都在插件包之外，重装不会丢失。
 - 卸载方式：在「插件」页面移除插件即可。数据目录**不会**自动删除——如果要连权重与运行时一起清理，请参考[数据目录](#数据目录)。
 
@@ -154,8 +157,18 @@ dsh plugin --profile web add "C:\dev\dsh-local-models"
 
 - **多分片模型**（`…-00001-of-0000N.gguf` 等）会合并成一个变体；**所有分片都会下载**并计入显示的大小，预设指向第一个分片。
 - **视觉投影文件（`mmproj`）** 会自动与量化配对：每个变体只选一个投影文件，优先与主模型同 quant 的，其次按 `Q8_0` → `F16` → `BF16` → 其他已知 quant 的顺序选择。选中的投影文件会写入该变体说明并计入大小；目录只会自动选择一个（界面不提供手动更换投影文件的入口）。MTP 头、`dflash` 等非投影辅助文件仍会被跳过。
-- **显存/内存的经验估算**是 `文件大小 + KV 缓存 + 计算缓冲区 + 运行开销`，而不只是文件大小。KV 缓存随 `contextWindow` 与模型的层数/注意力头数增长；1.1.0 的下载模型使用配置里的 `contextWindow`（默认 8192）。如果加载失败或机器开始换页，请换更小的模型/量化版本，或在下载前调低 `contextWindow`。
+- **显存/内存的经验估算**是 `文件大小 + KV 缓存 + 计算缓冲区 + 运行开销`，而不只是文件大小。KV 缓存随 `contextWindow` 与模型的层数/注意力头数增长；1.2.0 的下载模型使用配置里的 `contextWindow`（默认 8192）。如果加载失败或机器开始换页，请换更小的模型/量化版本，或在下载前调低 `contextWindow`。模型库还会自动显示下界提示——见下文「最小显存/内存估算」。
 - 在已验证的 8 GB 显存 RTX 4060 Laptop 上，端到端测试模型是 Qwen3-1.7B Q4_K_M。不要假设 8B 模型的 Q4 版本一定能放进 8 GB 显存：单文件就约 5 GB，还没算 KV 缓存与运行开销。
+
+### 最小显存/内存估算
+
+自 1.2.0 起，模型库会为每个模型和量化显示一个**下界**内存估算：
+
+- `estimate = sizeBytes + max(sizeBytes × 0.15, 768 MiB)`——文件字节数（视觉变体的大小已包含 `mmproj`）加上至少为 15% 或 768 MiB 的 KV 缓存/计算余量（取较大者）。
+- 机器内存目标优先使用独立显存（`hardware.vramBytes > 0`），否则使用系统总内存（`totalMemoryBytes`）。`tooLarge` 表示估算值严格大于该目标。
+- **显示位置：** 结果卡只在估算超出本机时显示警示 chip（「最小显存约 X」/「最小内存约 X」）；详情头在可计算时始终显示该 chip，超限时追加警示说明；量化列表每一行都显示 chip，超限时用警示样式。数字随所选变体的大小变化。添加模型的仓库详情/量化列表使用同一套显示。
+- **这是提示，不是实测。** 它只按文件大小推导，因此可能高估或低估：没有考虑配置的上下文窗口、KV 缓存、图像 token、GPU offload/后端、驱动与其他进程。真实占用可能更高，请把它当作最小值。它不会禁用任何功能，也不改变下载/运行流程；硬件信息或大小未知时不显示。
+- 在已验证的 8 GB 显存机器上：2.77 GB 的 `Qwen2.5-VL-3B-Instruct`（含投影）估算约 3.3 GB；`SmolVLM-256M-Instruct` 约 1 GB；实际搜到的 `Qwen4-35B-A3B` 结果（38–932.9 GB）都会触发警示，932.9 GB 文件估算约 999 GB。
 
 ### 内置精选目录
 
@@ -174,7 +187,7 @@ dsh plugin --profile web add "C:\dev\dsh-local-models"
 | Qwen2.5-VL-3B-Instruct | 3B | Apache-2.0 | Q4_K_M + mmproj Q8_0 | 2.77 GB（1,840.5 + 805.6 MiB） |
 | SmolVLM-256M-Instruct | 256M | Apache-2.0 | Q8_0 + mmproj Q8_0 | 0.28 GB（≈266 MiB：166.9 + 99 MiB） |
 
-推荐量化下小于 1 GB 的三个条目是 Qwen2.5-0.5B-Instruct、Gemma 3 1B IT 与 SmolVLM-256M-Instruct。最后两行是视觉条目（都来自 `ggml-org`，两个来源均已锁定）；投影文件 `mmproj-Qwen2.5-VL-3B-Instruct-Q8_0.gguf` 与 `mmproj-SmolVLM-256M-Instruct-Q8_0.gguf` 已计入对应大小。真机识图目前只验证了 SmolVLM-256M（见[环境要求与已验证范围](#环境要求与已验证范围)）；Qwen2.5-VL-3B 已锁定元数据与文件，但尚未做真机识图验证。精选列表可离线搜索；它由 `npm run build:curated` 重新生成并锁定（见[开发指南](docs/DEVELOPMENT.md)）。许可证标识来自上游仓库元数据；下载前请务必查看模型页面给出的许可链接。
+推荐量化下小于 1 GB 的三个条目是 Qwen2.5-0.5B-Instruct、Gemma 3 1B IT 与 SmolVLM-256M-Instruct。最后两行是视觉条目（都来自 `ggml-org`，两个来源均已锁定）；投影文件 `mmproj-Qwen2.5-VL-3B-Instruct-Q8_0.gguf` 与 `mmproj-SmolVLM-256M-Instruct-Q8_0.gguf` 已计入对应大小。真机识图目前只验证了 SmolVLM-256M（见[环境要求与已验证范围](#环境要求与已验证范围)）；Qwen2.5-VL-3B 已锁定元数据与文件，但尚未做真机识图验证。10 条中只有两条 `Qwen/...` 来自模型原厂官方账号，其余 8 条是第三方转换，详见[如何看原厂、官方与第三方/社区上传](#如何看原厂官方与第三方社区上传)。精选列表可离线搜索；它由 `npm run build:curated` 重新生成并锁定（见[开发指南](docs/DEVELOPMENT.md)）。许可证标识来自上游仓库元数据；下载前请务必查看模型页面给出的许可链接。
 
 ## 模型来源、许可与校验
 
@@ -188,13 +201,13 @@ dsh plugin --profile web add "C:\dev\dsh-local-models"
 | **直接链接** | 粘贴 `.gguf` 文件的 `http(s)` 直链。 | 可选 SHA-256；插件始终校验 `GGUF` 文件头，并在服务器给出长度时核对接收到的字节数。绝不会给用户提供的 URL 加 `Authorization`。**只支持单文件**，不能附带 `mmproj`；视觉模型请使用仓库下载或本机导入。 |
 | **本机导入** | 已有 `.gguf` 文件的绝对路径，以及可选的配套 `mmproj` GGUF 绝对路径（`mmprojPath`）。 | 只登记路径。两个文件都会校验扩展名、`GGUF` 文件头与大小；主模型文件名不能含 projector，投影文件名需包含 `mmproj` 或 `projector`。已被其他模型使用的投影文件或已导入的主模型会报冲突（不会静默升级旧记录）。不会复制或移动。 |
 
-来源选择器下方附有简短说明：**精选**是内置、已校验、可离线浏览的目录；**Hugging Face** / **ModelScope** 实时搜索公开仓库，这里的**发布者**是上传仓库的作者或组织，不一定是模型原厂。「**发布者**」下拉只列出当前来源、当前结果中的发布者（默认选项为「**全部发布者**」）。未筛选的新搜索会替换旧列表，而不是把旧查询里的名字不断累积；切换来源会同时清空发布者筛选和候选列表。只有一个发布者且未启用筛选时，下拉框会隐藏。该界面筛选项使用的仍是搜索 API 里已有的 `vendor` 字段。
+来源选择器下方附有简短说明：**精选**是内置、已校验、可离线浏览的目录；**Hugging Face** / **ModelScope** 实时搜索公开仓库，这里的**发布者**是上传仓库的作者或组织，不一定是模型原厂。「**发布者**」下拉只列出当前来源、当前结果中的发布者（默认选项为「**全部发布者**」），对所有来源都按仓库 owner（`repoId` 的 owner 段）过滤。未筛选的新搜索会替换旧列表，而不是把旧查询里的名字不断累积；切换来源会同时清空发布者筛选和候选列表。只有一个发布者且未启用筛选时，下拉框会隐藏。wire 字段仍叫 `vendor`（兼容）；新的 `publisher` / `modelVendor` / `publisherKind` 字段与「原厂官方 / 第三方社区」徽标见[如何看原厂、官方与第三方/社区上传](#如何看原厂官方与第三方社区上传)。
 
 打开仓库时，文件会按量化版本分组。对于在线来源，插件在锁定的提交上读取仓库文件树，并采用源站提供的 SHA-256；如果源站没有提供摘要，该变体会注明除大小与 `GGUF` 文件头外无法校验完整性。
 
 视觉仓库会根据上游任务/流水线元数据与 GGUF 证据识别；对应模型带「视觉 / Vision」徽标与 `inputModalities: ['text', 'image']`。每个量化会自动配对恰好一个 `mmproj` 投影文件（优先与主模型同 quant 的投影，其次按 `Q8_0`、`F16`、`BF16`、其他已知 quant 的顺序），以 `role: 'mmproj'` 加入该变体文件并计入变体和模型大小。只有带配对投影文件的变体才开放图片输入；单独的 `mmproj` 不能当作语言模型加载。
 
-**1.1.0 不支持下载受限（gated）或私有仓库。** 如果仓库要求先接受许可或登录，页面会给出模型页面链接。请自行接受条款并下载文件，然后用 **添加模型 → 导入本机文件** 登记。
+**1.2.0 不支持下载受限（gated）或私有仓库。** 如果仓库要求先接受许可或登录，页面会给出模型页面链接。请自行接受条款并下载文件，然后用 **添加模型 → 导入本机文件** 登记。
 
 ### 许可
 
@@ -210,6 +223,30 @@ dsh plugin --profile web add "C:\dev\dsh-local-models"
 - 在线仓库下载在源站提供时使用逐文件 SHA-256；大小与 GGUF magic 始终校验。
 - 运行时安装器在解压任何内容之前，先按固定清单核对归档包的大小与 SHA-256；重定向只允许 GitHub 相关主机；归档中若出现绝对路径、`..`、盘符或越界的符号链接/硬链接都会被拒绝。
 - 下载先写入 `partial/<taskId>/<n>.part`；只有全部文件通过校验并移动到 `models/<modelId>/` 后，模型才会出现在已安装列表中。
+
+## 如何看原厂、官方与第三方/社区上传
+
+模型名相同，不代表结果来自模型的原厂：仓库由各种账号上传。自 1.2.0 起，模型库按三个维度对每条结果分类，并在目录、详情和已安装模型卡上显示结果：
+
+| 术语 | 字段 | 含义 |
+| --- | --- | --- |
+| **模型原厂**（原厂） | `modelVendor` | 制作该模型的品牌/家族，例如 `Qwen`、`DeepSeek`、`Google`。只在能按内置规则识别时显示，对未知品牌不做猜测。 |
+| **发布者** | `publisher` | 拥有/上传仓库的账号——`repoId` 的 owner 段。「发布者」下拉对所有来源按此过滤。 |
+| **原厂官方** | `publisherKind: 'official'` | 发布者是该模型原厂已知的官方账号（例如 Qwen 模型的 `Qwen`、Gemma 的 `Google`）。 |
+| **第三方/社区** | `publisherKind: 'community'` | 其余所有情况：第三方量化、转换组织、实验室、个人上传，以及规则未识别的原厂。 |
+
+**`Qwen4-35B-A3B` 搜索示例。** 真实搜索该关键词时，结果来自 `unsloth`、`ggml-org`、`strata-engine`、`liu19750505`、`ISTA-DASLab`、`ukisai` 等账号，而不是 `Qwen`。这些结果都显示 `modelVendor: Qwen` 与**第三方**徽标：它们是 Qwen 家族模型，但由第三方团队、转换组织、实验室或个人上传。只有 `Qwen/...`（或 `qwenlm`）拥有的仓库才标**原厂官方**。`ggml-org` 是 llama.cpp 项目的组织，不是 Qwen 官方账号；`unsloth` 是第三方团队；其余是个人或实验室。同样的规则下：`unsloth/gemma-3-1b-it-GGUF` → Google/第三方，`google/gemma…` → Google/官方，`ggml-org/SmolVLM-256M-Instruct-GGUF` → Hugging Face/第三方，`HuggingFaceTB/SmolVLM…` → Hugging Face/官方。
+
+**为什么同一个模型有这么多发布者。** 原厂通常只发布全精度权重（例如 safetensors）；实际可用的 GGUF 量化常由 `ggml-org` 这样的转换项目、`unsloth` / `bartowski` 等量化团队、实验室或个人制作。来源标识不是质量排名——维护良好的第三方量化可能正是本地运行某个模型的最佳方式，而熟悉的发布者名称也不等于经过安全审查。
+
+**精选列表**的 10 条中只有两条标为「原厂官方」：`Qwen/Qwen3-8B-GGUF` 与 `Qwen/Qwen2.5-0.5B-Instruct-GGUF`。其余 8 条为「第三方/社区」：`ggml-org` 的两个视觉条目（`Qwen2.5-VL-3B-Instruct`、`SmolVLM-256M-Instruct`）、`unsloth` 的四个条目（`DeepSeek-R1-Distill-Qwen-7B`、`Phi-4-mini-instruct`、`Gemma 3 1B IT`、`gpt-oss-20b`）以及 `bartowski` 的两个条目（`Llama 3.1 8B Instruct`、`Mistral 7B Instruct v0.3`）。
+
+在界面与 API 中：
+
+- 「**发布者**」下拉保持紧凑的 select，并对所有来源按仓库 owner（`Qwen`、`unsloth`、`ggml-org`、`bartowski`…）过滤。自由文本搜索仍按品牌/模型名匹配，所以搜索 `Qwen` 会找到任意发布者的 Qwen 家族模型。wire 请求字段仍叫 `vendor`（兼容）；新 UI 与文档使用 `publisher` 与 `modelVendor`。
+- 结果卡与详情依次显示发布者 chip、**原厂官方** 或 **第三方/社区** 徽标；当原厂与发布者不同时，再显示「原厂：X」小 chip。筛选下方与详情里都有简短来源图例。**「视觉 / Vision」徽标只表示带配对 `mmproj`，与来源无关。**
+- **已安装模型卡**同样显示来源：Host 在读取时按模型记录的 `source`/`repoId` 派生（精选条目用 vendor 作为原厂提示），**不会写回 `models.json`**；本机导入与直链下载没有仓库来源，因此不显示来源徽标。旧的已装模型在刷新/重载后即可获得派生标识。
+- 识别基于**内置规则集**，不是平台认证、背书或质量评级。注册表目前覆盖 Qwen（`qwen`、`qwenlm`）、DeepSeek（`deepseek-ai`、`deepseek`）、Meta（`meta-llama`）、Google（`google`、`google-deepmind`）、Mistral（`mistralai`）、Microsoft（`microsoft`）、OpenAI（`openai`）、Hugging Face（`huggingfacetb`、`huggingface`）、OpenGVLab、OpenBMB、NVIDIA、IBM、Moonshot AI、Zhipu 与 AllenAI，并对误伤做了保护（例如 `ollama`、`TinyLlama` 不会被当作 Meta）。新的或不知名的原厂可能识别不到：在线结果此时不填 `modelVendor`，发布者归 `community`；精选里未知品牌保留提供的品牌名，但仍为 `community`。**`community` 不代表恶意或质量差，`official` 也不是安全认证。** 请自行核对仓库、许可与校验值。
 
 ## 配置
 
@@ -248,7 +285,7 @@ dsh plugin --profile web add "C:\dev\dsh-local-models"
 | `runtime.startupTimeoutSeconds` | `120` | 等待 router 健康以及等待模型加载完成的秒数（10–600）。 |
 | `runtime.memoryMarginMiB` | `512` | router 每个设备应保留的空闲显存（`--models-memory-margin`，0–65536）。 |
 
-`contextWindow`、`maxTokens` 与 `defaultMode` 在下载或导入模型时生效。已有条目保留 `models.json` 中记录的值；之后修改配置只影响新安装的模型。1.1.0 的设置页只提供逐模型的**模式**切换；如需不同的上下文/回复上限，请在下载前把配置设为目标值。
+`contextWindow`、`maxTokens` 与 `defaultMode` 在下载或导入模型时生效。已有条目保留 `models.json` 中记录的值；之后修改配置只影响新安装的模型。1.2.0 的设置页只提供逐模型的**模式**切换；如需不同的上下文/回复上限，请在下载前把配置设为目标值。
 
 ### 运行时探测顺序
 
@@ -340,12 +377,14 @@ config:
 - **视觉范围。** 图片输入只适用于 llama.cpp 支持的 GGUF 视觉模型，并且必须配有兼容的 `mmproj`；插件不会预先验证架构兼容性，缺失或不匹配的投影文件会导致加载失败（会给出诊断信息）。不支持视频/音频输入、图片编辑/生成、训练或微调、第三方运行时。每个变体只自动选择一个投影文件，界面不提供手动更换。`mmproj` 不能单独当作语言模型加载。
 - **视觉内存与上下文。** 视觉请求必须把图像 token 与对话一起放进上下文窗口；显存/内存随主模型 + 投影文件 + 上下文增长。已验证的 SmolVLM-256M 组合约为 393 MiB 显存，但这并非通用上限。
 - **视觉验证只覆盖部分模型。** 真实识图仅在 b12823 上用 `SmolVLM-256M-Instruct-Q8_0.gguf` + `mmproj-SmolVLM-256M-Instruct-Q8_0.gguf` 验证过。`Qwen2.5-VL-3B-Instruct` 已在两个源上以相同格式锁定，但本轮没有做真机识图验证。视觉模型的工具调用/标准模式表现取决于模型模板与 llama.cpp。
-- **仅公开仓库。** 1.1.0 无法下载受限（gated）或私有模型；请自行下载后导入文件。
+- **来源标识基于规则，不是认证。** 「原厂官方 / 第三方社区」徽标和原厂 chip 来自插件内置的厂商与官方账号注册表，以及名称/repoId 模式。新的或未知的原厂识别不到（`modelVendor` 留空、发布者为 `community`）；「原厂官方」也只表示“该 owner 在我们针对该品牌的名单里”，不是质量、安全或许可审查。`community` 不代表恶意或质量差。旧的 `vendor` 字段在 wire 上仍被接受（精选：品牌提示；在线：上传者），但它不是可靠来源字段。
+- **最小显存提示只是下界。** `sizeBytes + max(sizeBytes × 0.15, 768 MiB)` 按文件大小（含配对 `mmproj`）估算，并只与报告到的显存或总内存比较；它没有考虑配置的上下文窗口、KV 缓存、图像 token、GPU offload/后端、驱动与其他进程，实际占用可能更高，“放得下”不是保证，也从不会阻止下载或启动。
+- **仅公开仓库。** 1.2.0 无法下载受限（gated）或私有模型；请自行下载后导入文件。
 - **没有逐模型的上下文编辑器。** `contextWindow` / `maxTokens` 在安装或导入时按配置固定（导入时若读取到原生 GGUF 上下文会取较小值）。UI 中每个模型只能切换对话模式。
 - **不启用模型侧思考。** 生成的预设为每个 router 模型设置 `reasoning-budget = 0`，推理模型不会获得思考预算；如果某个构建仍然输出 reasoning 块，适配器仍会解析。
 - **工具调用取决于模型。** 标准模式会发送 DSH 工具，但小模型可能忽略或误用；轻聊模式从不发送工具。
 - **下载器限制。** 同时只下载一个任务；断点续传取决于源站是否支持 HTTP Range；大模型需要 `dataDir` 有足够空间；测试网络下 HF 直连不稳定而 ModelScope 可用（精选下载会自动回退）。直链一次只下载一个文件，不能附带 `mmproj`；视觉模型请使用仓库下载或本机导入。
-- **无自动更新 / 未发布到 npm。** 1.1.0 以 GitHub Release 归档包分发、本地安装；更新需重新安装。本版本未对设置页做逐像素的视觉验收（逻辑与文案测试覆盖）。
+- **无自动更新 / 未发布到 npm。** 1.2.0 以 GitHub Release 归档包分发、本地安装；更新需重新安装。本版本未对设置页做逐像素的视觉验收（逻辑与文案测试覆盖）。
 - **运行时锁定版本。** 托管运行时固定为 llama.cpp b13146，不保证兼容未来的 router API 变更；自定义构建请使用 `runtime.executable`。
 
 ## 数据目录
@@ -396,7 +435,7 @@ npm run verify    # 包与发布前自检
 本地模型不需要 API Key。下载模型和（如果本机没有）llama.cpp 运行时需要联网；之后对话完全在本机进行。只有使用 Hugging Face / ModelScope 在线来源搜索时才需要网络。
 
 **支持 Ollama、LM Studio 或 node-llama-cpp 吗？**
-不支持。1.1.0 只驱动 llama.cpp 的 `llama-server`（由插件安装，或你自行指定），并使用它的 router API。不支持进程内推理或其他运行时。
+不支持。1.2.0 只驱动 llama.cpp 的 `llama-server`（由插件安装，或你自行指定），并使用它的 router API。不支持进程内推理或其他运行时。
 
 **哪些 llama-server 构建可用？**
 任何支持 `--models-preset` 以及 `/models/load`、`/models/unload` router 端点的构建。b12823 已用于真实加载/对话；b13146 已安装并通过 `--version` 验证。缺少 router API 的旧版本可能被探测到，但无法用于启动模型。
@@ -413,14 +452,20 @@ DSH 的 `compaction-basic` 默认保留 65536 token 的 headroom，小上下文�
 **可以使用视觉模型（mmproj）或图片输入吗？**
 可以，前提是 llama.cpp 支持的 GGUF 视觉模型并配有兼容的 `mmproj` 投影文件——例如精选的 `SmolVLM-256M-Instruct` 或 `Qwen2.5-VL-3B-Instruct`（目前真实识图验证只覆盖 SmolVLM）。用仓库下载（插件会自动配对投影文件），或在 **添加模型 → 导入本机文件** 中同时填写主模型路径与视觉投影文件路径；直链下载只支持单文件，不能附带投影文件。模型会声明 `inputModalities: ['text', 'image']`，并可在 DSH 中接收图片附件。不支持视频/音频输入、图片生成或编辑、训练。缺失或不匹配的投影文件会以明确的诊断信息加载失败。
 
-**升级到 1.1.0 需要重新下载已有模型吗？**
+**升级到 1.2.0 需要重新下载已有模型吗？**
 不需要。已有模型及其元数据继续有效；没有配对 `mmproj` 的模型仍然是纯文字模型（`inputModalities` 缺省为 `['text']`）。想要图片输入，请从模型库下载视觉量化，或带上投影文件在本机导入。
 
+**为什么同一个模型有这么多发布者？哪些才是官方？**
+模型原厂通常只发布全精度权重，实际运行的 GGUF 常由第三方团队、转换组织、实验室或个人转换。因此模型库区分**发布者**（仓库 owner）与**模型原厂**，只有 owner 是该原厂已知官方账号时才标**原厂官方**，其余一律**第三方/社区**。`Qwen4-35B-A3B` 的搜索结果来自 `unsloth`、`ggml-org` 或个人账号，原厂是 Qwen 但徽标是第三方——只有 `Qwen/...` 才是官方。精选条目中只有 `Qwen/Qwen3-8B-GGUF` 与 `Qwen/Qwen2.5-0.5B-Instruct-GGUF` 为官方。该徽标基于规则，不是质量或安全认证；详见[如何看原厂、官方与第三方/社区上传](#如何看原厂官方与第三方社区上传)。
+
+**「最小显存约 X」/「最小内存约 X」是什么意思？可靠吗？**
+这是按文件大小算出的下界估算：`文件大小 + max(文件大小 × 15%, 768 MiB)`，即权重加缓存/计算余量；检测到独立显存时与显存比较，否则与系统总内存比较。结果卡只在估算超出本机时警示；详情和每个量化行都会显示 chip。它不是实测值：上下文窗口、KV 缓存、图像 token、GPU 层数与驱动都会让真实占用更高，所以估算“放得下”不是保证。该提示不会禁用或改变任何下载/运行操作。
+
 **为什么受限（gated）模型不能下载？**
-1.1.0 只支持下载公开仓库。请在模型页面接受许可并自行下载文件，再用 **添加模型 → 导入本机文件** 导入 `.gguf`。
+1.2.0 只支持下载公开仓库。请在模型页面接受许可并自行下载文件，再用 **添加模型 → 导入本机文件** 导入 `.gguf`。
 
 **可以修改已安装模型的上下文窗口吗？**
-上下文窗口在安装模型时写入（下载使用 `config.contextWindow`，默认 8192；导入时若读取到 GGUF 头中的原生上下文，则取较小值）。请在下载前修改配置，或在 DSH 停止时直接修改 `models.json` 中记录的值。UI 提供逐模型的**模式**切换；1.1.0 没有逐模型的上下文编辑器。
+上下文窗口在安装模型时写入（下载使用 `config.contextWindow`，默认 8192；导入时若读取到 GGUF 头中的原生上下文，则取较小值）。请在下载前修改配置，或在 DSH 停止时直接修改 `models.json` 中记录的值。UI 提供逐模型的**模式**切换；1.2.0 没有逐模型的上下文编辑器。
 
 **刚下载的模型为什么在模型选择器里看不到？**
 已安装模型会通过 DSH 的 `llm/models-updated` 事件通知刷新，选择器应自动更新。如果看起来没有刷新，请重新打开选择器或重启 DSH。同时确认「插件」页面中该 bundle 已启用、`local-models` 行正在运行。

@@ -7,6 +7,13 @@ export type CatalogSource = 'curated' | 'huggingface' | 'modelscope';
 /** Where an installed model came from. */
 export type ModelOrigin = CatalogSource | 'url' | 'local';
 /**
+ * How a repository publisher relates to the original model vendor.
+ * `official` is reserved for the model vendor's own account; everything else
+ * (community quantizers, labs, individual uploads, unrecognized vendors) is
+ * `community`.
+ */
+export type PublisherKind = 'official' | 'community';
+/**
  * `light` sends only a short persona and plain chat history. `standard`
  * forwards the host prompt and tool definitions for agent-style use.
  */
@@ -55,6 +62,14 @@ export type RuntimeModelStatus = 'unloaded' | 'loading' | 'loaded' | 'sleeping' 
 export interface InstalledModelView extends InstalledModel {
     runtimeStatus: RuntimeModelStatus;
     runtimeMessage?: string;
+    /**
+     * Repository provenance derived for display from `source`, `repoId` and
+     * (for curated entries) `vendor`; not persisted to models.json. Local and
+     * URL imports carry none.
+     */
+    publisher?: string;
+    modelVendor?: string;
+    publisherKind?: PublisherKind;
 }
 /** Current state of the managed llama-server runtime. */
 export interface RuntimeInfo {
@@ -87,6 +102,28 @@ export interface CatalogModel {
     source: CatalogSource;
     repoId: string;
     name: string;
+    /**
+     * Repository uploader (the UI's "发布者 / Publisher"). For online results
+     * this is the account that owns the repository; for curated entries it is
+     * the owner segment of `repoId`.
+     */
+    publisher?: string;
+    /**
+     * Original model vendor/brand when identifiable (e.g. `Qwen`, `DeepSeek`).
+     * Distinct from {@link publisher}: a community upload of a Qwen model has
+     * `modelVendor: 'Qwen'` but `publisherKind: 'community'`.
+     */
+    modelVendor?: string;
+    /**
+     * `official` only when the publisher is the original model vendor's
+     * official account; otherwise `community`. Omitted on legacy payloads.
+     */
+    publisherKind?: PublisherKind;
+    /**
+     * Legacy field kept for wire compatibility. Curated entries historically
+     * carried the model brand here while online hits carried the uploader; new
+     * UI must use `publisher` / `modelVendor` instead.
+     */
     vendor?: string;
     family?: string;
     description?: string;
@@ -144,6 +181,7 @@ export interface RepoDetail {
 export interface SearchRequest {
     source: CatalogSource;
     query?: string;
+    /** Publisher filter (legacy wire name; matched against repository owner). */
     vendor?: string;
     page?: number;
     limit?: number;

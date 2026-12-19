@@ -3,6 +3,106 @@
 All notable changes to `dsh-local-models` are documented here. Versions follow
 [Semantic Versioning](https://semver.org/); the release tag is `v<version>`.
 
+## 1.2.0 — 2026-12-19
+
+Clearer model provenance in the library and a minimum-memory hint in the UI.
+Installation, the `local-models` provider, vision GGUF support, llama-server
+behaviour and the conditional compaction bridge are unchanged.
+
+### Added
+
+- **Source provenance for catalog results** — `CatalogModel` gains `publisher`
+  (repository owner/upload account; the UI's 发布者), `modelVendor` (the
+  original model brand when identifiable, e.g. `Qwen`) and `publisherKind`
+  (`official` only when the publisher is the original vendor's recognized
+  account, otherwise `community`). The old `vendor` field is kept for wire
+  compatibility only.
+- **Built-in vendor registry** (`src/host/catalog/provenance.ts`) — pure,
+  offline rules for Qwen, DeepSeek, Meta, Google, Mistral, Microsoft, OpenAI,
+  Hugging Face, OpenGVLab, OpenBMB, NVIDIA, IBM, Moonshot AI, Zhipu and
+  AllenAI (official handles plus name/repo-id patterns, with guards such as
+  `ollama`/`TinyLlama` not counting as Meta). Unknown brands are not guessed:
+  online results leave `modelVendor` unset and become `community`.
+- **Provenance UI** — the compact Publisher dropdown is kept (no chip wall) and
+  now filters by repository owner for every source. Result cards and details
+  show a **原厂官方 / Official** or **第三方社区 / Third-party** badge after the
+  publisher chip, plus a `原厂：X` / `Vendor: X` chip when the original vendor
+  differs from the publisher; a short legend appears under the filter and in
+  the detail view. The **Vision** badge remains capability-only (paired
+  `mmproj`) and is unrelated to provenance.
+- **Installed model cards show provenance too** — `modelView()` derives
+  `publisher` / `modelVendor` / `publisherKind` at read time from the recorded
+  `source`/`repoId` (curated entries use the vendor as hint) without writing
+  these fields back to `models.json`. Local imports and direct-URL downloads
+  have no repository provenance and show no source badge. Older installed
+  models pick the derived labels up after refresh/reload.
+- **Minimum memory estimate** — client-side estimate from the variant file size
+  (including a paired `mmproj`):
+  `sizeBytes + max(sizeBytes × 0.15, 768 MiB)`. It is compared with dedicated
+  VRAM when `hardware.vramBytes > 0`, otherwise total system RAM; `tooLarge`
+  means the estimate is strictly greater. Result cards show a warning chip only
+  when oversized; the detail header always shows the chip when computable and
+  adds a warning sentence when oversized; every quantization row shows the
+  chip with a warning style when oversized. Hardware facts are passed from
+  `LocalModelsPage` to `CatalogView`/`AddView` → `DetailHeader`/`QuantList`.
+- Tests: `tests/provenance.test.ts` (7 tests); new source-classification and
+  filter assertions in `tests/catalog-parse.test.ts` / `tests/catalog.test.ts`;
+  `tests/client.test.mjs` now has 27 tests.
+
+### Changed
+
+- **Publisher semantics** — curated entries now expose `publisher` = the owner
+  of `repoId` (e.g. `Qwen`, `unsloth`, `ggml-org`, `bartowski`) and
+  `modelVendor` = the original brand; online results expose the repository
+  owner as `publisher` and use the same classifier. The Publisher filter now
+  matches the repository owner for every source, while free-text search still
+  matches brand/model names. The search request field keeps the legacy name
+  `vendor`.
+- **Curated provenance** — only 2 of the 10 curated entries are `official`
+  (`Qwen/Qwen3-8B-GGUF`, `Qwen/Qwen2.5-0.5B-Instruct-GGUF`); the other 8 are
+  `community` (the two `ggml-org` vision entries, four `unsloth` text entries,
+  two `bartowski` text entries).
+- **UI helpers** — `estimateMinMemoryBytes`, `machineMemoryTarget` and
+  `machineMemoryFit` in `src/client/pure.ts`; new locale keys for provenance
+  badges/legend and the memory hint.
+- **Documentation** — both READMEs now explain official vs. third-party vs.
+  community uploads (including the `Qwen4-35B-A3B` search example), the
+  minimum-memory formula and its limits; architecture, development, security,
+  contribution guide and issue/PR templates are updated.
+
+### Verified
+
+- **Real search classification** — for `Qwen4-35B-A3B`, repositories from
+  `unsloth`, `ggml-org`, `strata-engine`, `liu19750505`, `ISTA-DASLab` and
+  `ukisai` were classified as `modelVendor: Qwen` with
+  `publisherKind: community`; only a `Qwen/...` owner is `official`. Also
+  checked: `unsloth/gemma-3-1b-it-GGUF` → Google/community,
+  `google/gemma…` → official, `ggml-org/SmolVLM…` → Hugging Face/community,
+  `HuggingFaceTB/SmolVLM…` → official. 2 of 10 curated entries are official.
+- **Tests** — with all optional real models configured:
+  **175/175 pass**. CI default (no test models): **173 pass + 2 skipped**.
+  `npm run verify` passed (49 text files scanned, 0 warnings).
+- Existing verification claims are unchanged: Windows 11 + RTX 4060 8 GB for
+  text/vision, SmolVLM-256M Q8_0 + Q8_0 projector only for real-image
+  recognition, Qwen2.5-VL-3B metadata/files only (no hardware image test),
+  b12823 for real chat, b13146 install + `--version`, and no macOS/Linux
+  end-to-end runs.
+
+### Limitations
+
+- Provenance is a **rule-based hint**, not platform certification,
+  endorsement or a quality/security rating. New or unknown original vendors
+  are not recognized (`modelVendor` unset, publisher `community`); `community`
+  does not mean malicious or low quality. Always verify the repository,
+  license and checksums yourself.
+- The minimum memory chip is only a **lower bound** derived from file size: it
+  ignores the configured context window, KV-cache growth, image tokens, GPU
+  layers/backend, drivers and other processes, so real usage can be higher.
+  It never disables a download or start. Examples on an 8 GB VRAM machine:
+  2.77 GB Qwen2.5-VL-3B → about 3.3 GB; SmolVLM-256M → about 1 GB; the
+  38–932.9 GB `Qwen4-35B-A3B` results all trigger the warning. The legacy
+  `vendor` field is kept only for wire compatibility.
+
 ## 1.1.0 — 2026-12-18
 
 Local vision GGUF support. Installation, the `local-models` provider route,

@@ -8,6 +8,7 @@ import type { CatalogModel } from '../../shared/contracts.js'
 import type { RepoFile } from './types.js'
 import { displayModelName, formatParamCount, guessParams } from './quant.js'
 import { encodePathSegments } from './paths.js'
+import { classifyProvenance } from './provenance.js'
 
 export const MS_TEXT_TASKS: readonly string[] = ['text-generation', 'text2text-generation', 'conversational']
 /** Visual GGUF tasks accepted only with evidence of GGUF files (`library:gguf` tag or a -GGUF repo id). */
@@ -178,6 +179,7 @@ export function mapMsSearchItem(raw: MsSearchItemRaw, pageBase = 'https://www.mo
   const tags = Array.isArray(raw.tags) ? raw.tags.filter((tag): tag is string => typeof tag === 'string') : []
   const name = displayModelName(nonEmptyString(raw.display_name) ?? id)
   const vendor = nonEmptyString(raw.owner) ?? id.slice(0, id.indexOf('/'))
+  const provenance = classifyProvenance({ repoId: id, name, tags })
   const params = formatParamCount(raw.params) ?? guessParams(name) ?? guessParams(id)
   const pageUrl = `${pageBase.replace(/\/+$/, '')}/models/${msModelPath(id)}`
   return {
@@ -185,6 +187,9 @@ export function mapMsSearchItem(raw: MsSearchItemRaw, pageBase = 'https://www.mo
     repoId: id,
     name,
     vendor,
+    ...(provenance.publisher !== undefined ? { publisher: provenance.publisher } : {}),
+    ...(provenance.modelVendor !== undefined ? { modelVendor: provenance.modelVendor } : {}),
+    publisherKind: provenance.publisherKind,
     ...(finiteNumber(raw.downloads) !== undefined ? { downloads: finiteNumber(raw.downloads) } : {}),
     ...(finiteNumber(raw.likes) !== undefined ? { likes: finiteNumber(raw.likes) } : {}),
     ...(msLicenseOf(raw) ? { license: msLicenseOf(raw) } : {}),

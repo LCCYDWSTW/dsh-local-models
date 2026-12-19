@@ -9,8 +9,10 @@ import type {
   CatalogModel,
   DownloadStatus,
   DownloadTask,
+  HardwareInfo,
   InstalledModel,
   ModelInputModality,
+  PublisherKind,
   QuantVariant,
   RuntimeInfo,
 } from '../shared/contracts'
@@ -211,31 +213,90 @@ export function classifyApiResponse(httpOk: boolean, status: number, body: unkno
   return { kind: 'api', code: parsed.code, message: parsed.message, status }
 }
 
-/** Unique vendor labels in first-seen order. */
-export function uniqueVendors(items: ReadonlyArray<{ vendor?: string }>): string[] {
-  const seen = new Set<string>()
-  const vendors: string[] = []
-  for (const item of items) {
-    const vendor = typeof item.vendor === 'string' ? item.vendor.trim() : ''
-    if (vendor.length === 0) continue
-    const key = vendor.toLowerCase()
-    if (seen.has(key)) continue
-    seen.add(key)
-    vendors.push(vendor)
-  }
-  return vendors
+/**
+ * The repository publisher (the UI's “发布者 / Publisher”) for a catalog
+ * result. New payloads carry `publisher`; legacy payloads carried the uploader
+ * in `vendor` (curated legacy `vendor` was the model brand, so it can only be
+ * used as a publisher when no new field exists).
+ */
+export function publisherOf(model: { publisher?: string; vendor?: string }): string {
+  const explicit = typeof model.publisher === 'string' ? model.publisher.trim() : ''
+  if (explicit.length > 0) return explicit
+  return typeof model.vendor === 'string' ? model.vendor.trim() : ''
+}
+
+/** Original model vendor brand; never inferred from the legacy `vendor` field. */
+export function modelVendorOf(model: { modelVendor?: string }): string {
+  return typeof model.modelVendor === 'string' ? model.modelVendor.trim() : ''
+}
+
+/** Only an explicit `publisherKind` yields an official/community marker. */
+export function publisherKindOf(model: { publisherKind?: PublisherKind }): PublisherKind | undefined {
+  return model.publisherKind === 'official' || model.publisherKind === 'community'
+    ? model.publisherKind
+    : undefined
+}
+
+/** Normalize a vendor/publisher name for duplicate comparison (`google` = `Google`). */
+export function normalizeOriginName(value: string): string {
+  return value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
+}
+
+/** Whether two origin names refer to the same brand after normalization. */
+export function sameOriginName(left: string, right: string): boolean {
+  const a = normalizeOriginName(left)
+  return a.length > 0 && a === normalizeOriginName(right)
 }
 
 /**
- * Client-side vendor filter applied on top of the server answer. The server
- * already filters by `vendor`; this keeps a mixed or stale page honest when a
- * chip is toggled.
+ * Whether the “原厂 / Vendor” chip adds information beside the publisher chip.
+ * A `modelVendor` is never guessed, and a publisher that already names the
+ * same normalized brand (e.g. `google` vs `Google`, `Qwen` vs `Qwen`) would
+ * only duplicate the publisher badge, so it is suppressed.
  */
-export function filterByVendor<T extends { vendor?: string }>(items: readonly T[], vendor: string | null | undefined): T[] {
-  const wanted = typeof vendor === 'string' ? vendor.trim().toLowerCase() : ''
-  if (wanted.length === 0) return [...items]
-  return items.filter(item => (item.vendor ?? '').trim().toLowerCase() === wanted)
+export function showModelVendor(model: { publisher?: string; vendor?: string; modelVendor?: string }): boolean {
+  const vendor = modelVendorOf(model)
+  if (vendor.length === 0) return false
+  const publisher = publisherOf(model)
+  if (publisher.length > 0 && sameOriginName(publisher, vendor)) return false
+  return true
 }
+
+/** Unique publisher labels in first-seen order (`publisher`, falling back to legacy `vendor`). */
+export function uniquePublishers(
+  items: ReadonlyArray<{ publisher?: string; vendor?: string }>,
+): string[] {
+  const seen = new Set<string>()
+  const publishers: string[] = []
+  for (const item of items) {
+    const publisher = publisherOf(item)
+    if (publisher.length === 0) continue
+    const key = publisher.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    publishers.push(publisher)
+  }
+  return publishers
+}
+
+/**
+ * Client-side publisher filter applied on top of the server answer. The server
+ * already filters by the wire `vendor` field (publisher semantics); this keeps
+ * a mixed or stale page honest when the compact publisher select changes.
+ */
+export function filterByPublisher<T extends { publisher?: string; vendor?: string }>(
+  items: readonly T[],
+  publisher: string | null | undefined,
+): T[] {
+  const wanted = typeof publisher === 'string' ? publisher.trim().toLowerCase() : ''
+  if (wanted.length === 0) return [...items]
+  return items.filter(item => publisherOf(item).toLowerCase() === wanted)
+}
+
+/** @deprecated Use {@link uniquePublishers}; kept as an alias with publisher-first semantics. */
+export const uniqueVendors = uniquePublishers
+/** @deprecated Use {@link filterByPublisher}; kept as an alias with publisher-first semantics. */
+export const filterByVendor = filterByPublisher
 
 /** File name part of a POSIX or Windows path. */
 export function basename(value: string): string {
@@ -344,4 +405,69 @@ export function cleanPathInput(value: string): string {
 /** Whether a local path names a `.gguf` file (quotes and outer spaces ignored). */
 export function isGgufPath(value: string): boolean {
   return /\.gguf$/i.test(cleanPathInput(value))
+}
+
+// ── Minimum-memory fit estimate ──────────────────────────────────────────
+
+/** Cache/compute headroom as a share of the model file size. */
+export const FIT_OVERHEAD_RATIO = 0.15
+/** Floor for the headroom, so tiny model files still reserve a usable cache. */
+export const FIT_MIN_OVERHEAD_BYTES = 768 * 1024 * 1024
+
+/**
+ * Conservative minimum memory estimate from the model's on-disk size:
+ * weights + max(15% of weights, 768 MiB) headroom for KV cache / compute.
+ * This is a hint only — it is not measured runtime usage and never gates an
+ * action.
+ */
+export function estimateMinMemoryBytes(sizeBytes: number | null | undefined): number | undefined {
+  if (sizeBytes === null || sizeBytes === undefined || !Number.isFinite(sizeBytes) || sizeBytes <= 0) return undefined
+  return Math.ceil(sizeBytes + Math.max(sizeBytes * FIT_OVERHEAD_RATIO, FIT_MIN_OVERHEAD_BYTES))
+}
+
+/** The machine memory pool a fit hint should compare against. */
+export interface MachineMemoryTarget {
+  target: 'vram' | 'ram'
+  availableBytes: number
+}
+
+/**
+ * Prefer a known positive dedicated VRAM size; otherwise fall back to total
+ * RAM. A missing/zero `vramBytes` must not be reported as VRAM (integrated GPU
+ * machines use the memory (RAM) wording instead).
+ */
+export function machineMemoryTarget(
+  hardware: Pick<HardwareInfo, 'vramBytes' | 'totalMemoryBytes'> | null | undefined,
+): MachineMemoryTarget | undefined {
+  if (hardware === null || hardware === undefined) return undefined
+  const vram = hardware.vramBytes
+  if (typeof vram === 'number' && Number.isFinite(vram) && vram > 0) {
+    return { target: 'vram', availableBytes: vram }
+  }
+  const ram = hardware.totalMemoryBytes
+  if (typeof ram === 'number' && Number.isFinite(ram) && ram > 0) {
+    return { target: 'ram', availableBytes: ram }
+  }
+  return undefined
+}
+
+/** Fit of one model size against this machine's memory target. */
+export interface MachineMemoryFit extends MachineMemoryTarget {
+  needBytes: number
+  tooLarge: boolean
+}
+
+/**
+ * Estimate whether a file of `sizeBytes` fits this machine. Returns undefined
+ * when the size or the machine facts are unknown; `tooLarge` is a strict
+ * `needBytes > availableBytes` comparison and is advisory only.
+ */
+export function machineMemoryFit(
+  sizeBytes: number | null | undefined,
+  hardware: Pick<HardwareInfo, 'vramBytes' | 'totalMemoryBytes'> | null | undefined,
+): MachineMemoryFit | undefined {
+  const needBytes = estimateMinMemoryBytes(sizeBytes)
+  const machine = machineMemoryTarget(hardware)
+  if (needBytes === undefined || machine === undefined) return undefined
+  return { ...machine, needBytes, tooLarge: needBytes > machine.availableBytes }
 }
