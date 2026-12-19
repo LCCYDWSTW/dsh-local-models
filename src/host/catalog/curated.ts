@@ -81,7 +81,7 @@ export function curatedModel(entry: CuratedEntry): CatalogModel {
     licenseUrl: entry.licenseUrl ?? entry.pageUrl,
     gated: false,
     ...(entry.params ? { params: entry.params } : {}),
-    ...(recommended ? { sizeBytes: recommended.sizeBytes } : {}),
+    ...(recommended ? { sizeBytes: recommended.sizeBytes, sizeScope: 'model' as const } : {}),
     inputModalities: inputModalitiesForVariants(variants),
     ...(entry.updatedAt ? { updatedAt: entry.updatedAt } : {}),
     tags: ['gguf', 'curated', ...(entry.tags ?? [])].slice(0, 30),

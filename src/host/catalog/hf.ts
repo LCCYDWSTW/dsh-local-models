@@ -195,7 +195,10 @@ export function mapHfSearchItem(raw: HfModelRaw, pageBase = 'https://huggingface
   const pageUrl = `${trimEndpoint(pageBase)}/${hfModelPath(id)}`
   const name = displayModelName(id)
   const provenance = classifyProvenance({ repoId: id, name, tags })
-  const sizeCandidates = [finiteNumber(raw.gguf?.totalFileSize), finiteNumber(raw.gguf?.total)].filter((value): value is number => value !== undefined && value > 0)
+  // `gguf.total` is the parameter count, never a byte size. Only
+  // `gguf.totalFileSize` is a size, and it covers the repository's GGUF files
+  // (all quantizations), so it is an aggregate for cards, not one variant.
+  const sizeCandidates = [finiteNumber(raw.gguf?.totalFileSize)].filter((value): value is number => value !== undefined && value > 0)
   const model: CatalogModel = {
     source: 'huggingface',
     repoId: id,
@@ -212,7 +215,7 @@ export function mapHfSearchItem(raw: HfModelRaw, pageBase = 'https://huggingface
     licenseUrl: hfLicenseUrlOf(raw, pageUrl),
     gated: false,
     ...(guessParams(name) ?? guessParams(id) ? { params: guessParams(name) ?? guessParams(id) } : {}),
-    ...(sizeCandidates.length > 0 ? { sizeBytes: sizeCandidates[0] } : {}),
+    ...(sizeCandidates.length > 0 ? { sizeBytes: sizeCandidates[0], sizeScope: 'repo' as const } : {}),
     inputModalities: vision ? ['text', 'image'] : ['text'],
     ...(nonEmptyString(raw.lastModified) ? { updatedAt: nonEmptyString(raw.lastModified) } : {}),
     tags: tags.slice(0, 30),

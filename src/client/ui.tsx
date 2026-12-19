@@ -236,6 +236,11 @@ export function fitNeedText(t: Translate, fit: MachineMemoryFit): string {
   return t(fit.target === 'vram' ? 'catalog.fit.minVram' : 'catalog.fit.minRam', { size: formatBytes(fit.needBytes) })
 }
 
+/** “全量载入约 X 显存/内存” for models whose full-load estimate is not a VRAM minimum (Engram offload capable). */
+export function fitFullLoadText(t: Translate, fit: MachineMemoryFit): string {
+  return t(fit.target === 'vram' ? 'catalog.fit.fullLoadVram' : 'catalog.fit.fullLoadRam', { size: formatBytes(fit.needBytes) })
+}
+
 /** Title for a warning fit chip: explains the estimate and this machine's pool. */
 export function fitWarnTitle(t: Translate, fit: MachineMemoryFit): string {
   return t(fit.target === 'vram' ? 'catalog.fit.warnTitleVram' : 'catalog.fit.warnTitleRam', {
@@ -259,6 +264,12 @@ export interface QuantListProps {
   onDownload: (variant: QuantVariant) => void
   /** Hardware facts for the minimum-memory hint; omitted means no hint. */
   hardware?: HardwareInfo
+  /**
+   * True for Engram/ultra-sparse MoE models where experts and the embedding
+   * table can be tiered offloaded. Their chips then describe a full-load
+   * figure (informational) instead of a minimum-VRAM requirement/warning.
+   */
+  offloadHint?: boolean
 }
 
 /**
@@ -266,7 +277,7 @@ export interface QuantListProps {
  * one download request is in flight every row's button is disabled so a double
  * click cannot enqueue the same variant twice.
  */
-export function QuantList({ t, variants, gated, busyKey, onDownload, hardware }: QuantListProps) {
+export function QuantList({ t, variants, gated, busyKey, onDownload, hardware, offloadHint = false }: QuantListProps) {
   if (variants.length === 0) {
     return <p className="lm-note">{t('catalog.detail.noVariants')}</p>
   }
@@ -280,6 +291,7 @@ export function QuantList({ t, variants, gated, busyKey, onDownload, hardware }:
         const firstFile = mainFile?.path ?? ''
         const fileCount = variant.files.length
         const fit = machineMemoryFit(variant.sizeBytes, hardware)
+        const warn = fit !== undefined && fit.tooLarge && !offloadHint
         const key = variant.id.length > 0 ? variant.id : `variant-${index}`
         return (
           <div className="lm-variant" key={key}>
@@ -312,11 +324,11 @@ export function QuantList({ t, variants, gated, busyKey, onDownload, hardware }:
               {fit !== undefined
                 ? (
                   <span
-                    className={`lm-fitChip${fit.tooLarge ? ' lm-fitChipWarn' : ''}`}
-                    title={fit.tooLarge ? fitWarnTitle(t, fit) : t('catalog.fit.estimateHint')}
+                    className={`lm-fitChip${warn ? ' lm-fitChipWarn' : ''}`}
+                    title={offloadHint ? t('catalog.fit.offloadHint') : fit.tooLarge ? fitWarnTitle(t, fit) : t('catalog.fit.estimateHint')}
                   >
-                    {fit.tooLarge ? <IconAlert size={11} /> : null}
-                    {fitNeedText(t, fit)}
+                    {warn ? <IconAlert size={11} /> : null}
+                    {offloadHint ? fitFullLoadText(t, fit) : fitNeedText(t, fit)}
                   </span>
                 )
                 : null}

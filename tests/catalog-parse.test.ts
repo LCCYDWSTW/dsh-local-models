@@ -776,3 +776,50 @@ test('generated curated data: visual seeds pair mmproj, text seeds keep legacy s
 function pathLikeAbsolute(value: string): boolean {
   return value.startsWith('/') || /^[A-Za-z]:/.test(value) || value.includes('\\')
 }
+
+test('online size is a repository aggregate; parameter counts never become byte sizes', () => {
+  // HF search/detail: gguf.total is a parameter count (here 56.4B), never a
+  // byte size. gguf.totalFileSize covers the repository and is marked as such.
+  const qwen4Hf: HfModelRaw = {
+    ...HF_TEXT_RAW,
+    id: 'unsloth/Qwen4-35B-A3B-GGUF',
+    author: 'unsloth',
+    tags: ['gguf', 'text-generation'],
+    gguf: { total: 56_376_690_560, totalFileSize: 112_810_988_000 } as HfModelRaw['gguf'],
+  }
+  const mapped = mapHfSearchItem(qwen4Hf, 'https://hf-mirror.com')
+  assert.ok(mapped)
+  assert.equal(mapped.params, '35B', 'HF labels keep the model-name parameter count; raw.gguf.total is 56.4B with Engram')
+  assert.equal(qwen4Hf.gguf?.total, 56_376_690_560)
+  assert.equal(mapped.sizeBytes, 112_810_988_000)
+  assert.equal(mapped.sizeScope, 'repo', 'online size is a repository aggregate, not one quantization')
+  const onlyParams = mapHfSearchItem({ ...qwen4Hf, gguf: { total: 56_376_690_560 } as HfModelRaw['gguf'] }, 'https://hf-mirror.com')
+  assert.ok(onlyParams)
+  assert.equal(onlyParams.sizeBytes, undefined, 'a parameter count must never be reported as bytes')
+  assert.equal(onlyParams.sizeScope, undefined)
+
+  // ModelScope search reports the repository storage in file_size; keep it
+  // visible as an aggregate and never let it masquerade as one variant.
+  const qwen4Ms: MsSearchItemRaw = {
+    id: 'unsloth/Qwen4-35B-A3B-GGUF',
+    display_name: 'Qwen4-35B-A3B-GGUF',
+    downloads: 13_900_000,
+    likes: 127,
+    tasks: ['text-generation'],
+    file_size: 932_900_000_000,
+    params: 56_400_000_000,
+    tags: ['gguf', 'license:apache-2.0'],
+    gated: false,
+    private: false,
+  }
+  const msMapped = mapMsSearchItem(qwen4Ms, 'https://www.modelscope.cn')
+  assert.ok(msMapped)
+  assert.equal(msMapped.sizeBytes, 932_900_000_000)
+  assert.equal(msMapped.sizeScope, 'repo')
+  assert.equal(msMapped.params, '56.4B')
+
+  // Curated entries keep the recommended variant size and mark it as a model.
+  const curated = curatedModel(CURATED_ENTRIES[0]!)
+  assert.equal(curated.sizeScope, 'model')
+  assert.ok(curated.sizeBytes !== undefined && curated.sizeBytes > 0)
+})

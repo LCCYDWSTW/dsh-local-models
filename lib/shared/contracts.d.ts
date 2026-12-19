@@ -136,6 +136,14 @@ export interface CatalogModel {
     /** Known capabilities from the search detail or upstream task; omitted when unknown. */
     inputModalities?: ModelInputModality[];
     sizeBytes?: number;
+    /**
+     * What `sizeBytes` measures: `model` is one model variant (curated entries
+     * use the recommended quantization); `repo` is the whole-repository
+     * aggregate reported by online search/detail (all quantizations and files),
+     * which must never be used as the size of a single loadable variant.
+     * Omitted is treated as `model` for older/curated payloads.
+     */
+    sizeScope?: 'model' | 'repo';
     updatedAt?: string;
     tags?: string[];
     revision?: string;

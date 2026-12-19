@@ -17,6 +17,8 @@ import {
   isAbortError,
   isGatedError,
   isHttpUrl,
+  isOffloadMoEModel,
+  isRepoAggregateSize,
   isVisionCatalog,
   machineMemoryFit,
   modelVendorOf,
@@ -102,7 +104,12 @@ function ResultCard({
   const kind = publisherKindOf(item)
   const modelVendor = modelVendorOf(item)
   const showVendor = showModelVendor(item)
-  const fit = machineMemoryFit(item.sizeBytes, hardware)
+  const aggregateSize = isRepoAggregateSize(item)
+  const offloadModel = isOffloadMoEModel(item)
+  // Online search sizes are whole-repository totals; never turn them into a
+  // single-model VRAM warning. Engram MoE models can be tiered-offloaded, so
+  // their full-load number is shown as info in the detail rows, not a card warning.
+  const fit = aggregateSize || offloadModel ? undefined : machineMemoryFit(item.sizeBytes, hardware)
   return (
     <button type="button" className="lm-result" onClick={onOpen}>
       <span className="lm-resultTop">
@@ -141,7 +148,11 @@ function ResultCard({
           ? <span className="lm-metaChip" title={t('catalog.detail.params')}>{item.params}</span>
           : null}
         {item.sizeBytes !== undefined && item.sizeBytes > 0
-          ? <span className="lm-metaChip" title={t('catalog.detail.size')}>{formatBytes(item.sizeBytes)}</span>
+          ? (
+            <span className="lm-metaChip" title={aggregateSize ? t('catalog.detail.repoSize') : t('catalog.detail.size')}>
+              {aggregateSize ? `${t('catalog.detail.repoSizeShort')} ${formatBytes(item.sizeBytes)}` : formatBytes(item.sizeBytes)}
+            </span>
+          )
           : null}
         {fit !== undefined && fit.tooLarge
           ? (
@@ -185,7 +196,9 @@ export function DetailHeader({ detail, t, hardware }: { detail: RepoDetail; t: T
   const kind = publisherKindOf(model)
   const modelVendor = modelVendorOf(model)
   const showVendor = showModelVendor(model)
-  const fit = machineMemoryFit(model.sizeBytes, hardware)
+  const aggregateSize = isRepoAggregateSize(model)
+  const offloadModel = isOffloadMoEModel(model)
+  const fit = aggregateSize || offloadModel ? undefined : machineMemoryFit(model.sizeBytes, hardware)
   const tags: string[] = []
   if (model.family !== undefined && model.family.length > 0 && model.family !== modelVendor) tags.push(model.family)
   if (Array.isArray(model.tags)) {
@@ -234,7 +247,11 @@ export function DetailHeader({ detail, t, hardware }: { detail: RepoDetail; t: T
           ? <span className="lm-metaChip" title={t('catalog.detail.params')}>{model.params}</span>
           : null}
         {model.sizeBytes !== undefined && model.sizeBytes > 0
-          ? <span className="lm-metaChip" title={t('catalog.detail.size')}>{formatBytes(model.sizeBytes)}</span>
+          ? (
+            <span className="lm-metaChip" title={aggregateSize ? t('catalog.detail.repoSize') : t('catalog.detail.size')}>
+              {aggregateSize ? `${t('catalog.detail.repoSizeShort')} ${formatBytes(model.sizeBytes)}` : formatBytes(model.sizeBytes)}
+            </span>
+          )
           : null}
         {fit !== undefined
           ? (
@@ -270,6 +287,9 @@ export function DetailHeader({ detail, t, hardware }: { detail: RepoDetail; t: T
             <span>{fitNoteText(t, fit)}</span>
           </p>
         )
+        : null}
+      {offloadModel
+        ? <p className="lm-originNote">{t('catalog.fit.offloadHint')}</p>
         : null}
       {(publisher.length > 0 || kind !== undefined || showVendor)
         ? <p className="lm-originNote">{t('catalog.origin.legend')}</p>
@@ -604,8 +624,9 @@ export function CatalogView({ t, notify, switchTab, refresh, hardware }: Catalog
                     t={t}
                     variants={detail.variants}
                     gated={detail.model.gated === true}
-                    busyKey={detailBusyKey}
-                    hardware={hardware}
+    busyKey={detailBusyKey}
+    hardware={hardware}
+    offloadHint={isOffloadMoEModel(detail.model)}
                     onDownload={variant => { void download(variant) }}
                   />
                 </>

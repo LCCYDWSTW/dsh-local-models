@@ -14,7 +14,7 @@ import {
   type LocaleKey,
   type Translate,
 } from './locales'
-import { cleanPathInput, isGgufPath, isHttpUrl, isSha256, type TabId } from './pure'
+import { cleanPathInput, isGgufPath, isHttpUrl, isOffloadMoEModel, isSha256, type TabId } from './pure'
 import {
   IconFolder,
   IconLink,
@@ -452,6 +452,7 @@ export function AddView({ t, notify, switchTab, refresh, hardware }: AddViewProp
                 gated={repoDetail.model.gated === true}
                 busyKey={repoVariantBusyKey}
                 hardware={hardware}
+                offloadHint={isOffloadMoEModel(repoDetail.model)}
                 onDownload={variant => { void downloadVariant(variant) }}
               />
             </div>

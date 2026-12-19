@@ -196,7 +196,7 @@ export function mapMsSearchItem(raw: MsSearchItemRaw, pageBase = 'https://www.mo
     licenseUrl: pageUrl,
     gated: false,
     ...(params ? { params } : {}),
-    ...(finiteNumber(raw.file_size) !== undefined ? { sizeBytes: finiteNumber(raw.file_size) } : {}),
+    ...(finiteNumber(raw.file_size) !== undefined ? { sizeBytes: finiteNumber(raw.file_size), sizeScope: 'repo' as const } : {}),
     inputModalities: vision ? ['text', 'image'] : ['text'],
     ...(nonEmptyString(raw.last_modified) ? { updatedAt: nonEmptyString(raw.last_modified) } : {}),
     tags: tags.slice(0, 30),

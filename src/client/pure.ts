@@ -471,3 +471,32 @@ export function machineMemoryFit(
   if (needBytes === undefined || machine === undefined) return undefined
   return { ...machine, needBytes, tooLarge: needBytes > machine.availableBytes }
 }
+
+/**
+ * Whether a catalog `sizeBytes` is a whole-repository aggregate rather than
+ * one usable variant. Online search/detail payloads report the repository
+ * total across every quantization, so it must not feed the per-model fit
+ * hint. Older online payloads without `sizeScope` are assumed aggregate too.
+ */
+export function isRepoAggregateSize(
+  model: Pick<CatalogModel, 'source' | 'sizeScope'> | null | undefined,
+): boolean {
+  if (model === null || model === undefined) return false
+  if (model.sizeScope === 'repo') return true
+  if (model.sizeScope === 'model') return false
+  return model.source === 'huggingface' || model.source === 'modelscope'
+}
+
+/**
+ * Ultra-sparse MoE with an Engram/n-gram table (Qwen4-35B-A3B and variants).
+ * Its experts and embedding table can be offloaded to host RAM / SSD by
+ * engines that support tiered offload, so a full-model VRAM estimate is not
+ * a lower bound for it. Used only to label/soften the advisory hint.
+ */
+export function isOffloadMoEModel(
+  model: Pick<CatalogModel, 'name' | 'repoId'> & { family?: string } | null | undefined,
+): boolean {
+  if (model === null || model === undefined) return false
+  const text = `${model.name ?? ''} ${model.repoId ?? ''} ${model.family ?? ''}`.toLowerCase()
+  return /qwen4/.test(text) && /(a3b|35b|engram)/.test(text)
+}
